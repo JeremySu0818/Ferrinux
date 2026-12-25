@@ -7,14 +7,9 @@
 //! Upstream defers the reclamation of sheaves and
 //! `SLAB_TYPESAFE_BY_RCU` slabs through `call_rcu` so RCU
 //! readers can still observe the old objects until a grace
-//! period elapses. The kernel `rcu` crate is unsafe-pointer
-//! based and cannot be used from this `forbid(unsafe_code)`
-//! crate, so this module models the observable semantics
-//! safely: `call_rcu` enqueues a deferred callback stamped with
-//! the grace period it waits for (the `rcu_seq_snap` stamp; it
-//! kicks a generation when none is open), and `synchronize_rcu`
-//! advances one generation then dispatches the DONE prefix in the
-//! `rcu_do_batch` blimit quantum. An entry leaves the queue only after its
+//! period elapses. The queue stores slab and sheaf identities, while
+//! the kernel RCU machine gates dispatch through task::poll_grace_period.
+//! An entry leaves the queue only after its
 //! callback succeeds: a rejected enqueue or a failed callback
 //! keeps the deferred work and its ownership queued (upstream
 //! neither can fail). A deferred sheaf/slab remains fully
@@ -47,7 +42,7 @@ pub const RCU_QUEUE_CAP: usize = 32;
 
 /// `tree.c:417 DEFAULT_RCU_BLIMIT` (non-`RCU_STRICT_GRACE_PERIOD`):
 /// the boot `rdp->blimit`, the per-`rcu_do_batch` callback quantum.
-pub const DEFAULT_RCU_BLIMIT: usize = 10;
+pub const DEFAULT_RCU_BLIMIT: usize = rcu::DEFAULT_RCU_BLIMIT as usize;
 
 /// `tree.c:438 rcu_divisor` (boot 7): the quantum scaling divisor of
 /// `rcu_do_batch`'s `bl = rdp->blimit.max(pending >> div)`
@@ -57,13 +52,8 @@ const RCU_DIVISOR: usize = 7;
 
 /// The deferred callback queue + grace-period generations.
 ///
-/// Each entry carries the grace period it WAITS FOR (the
-/// `rcu_seq_snap` stamp `__call_rcu_common` writes, tree.c
-/// 980-992): enqueuing while no deferral-GP is open kicks one
-/// (`rcu_start_this_gp` — [`RcuQueue::gp_open]), and an entry
-/// completes only once that generation has. `synchronize_rcu`
-/// runs only the DONE prefix, in the frozen `rcu_do_batch`
-/// quantum.
+/// Stamps count completed waits on this queue. The wait itself is
+/// identified by the shared machine's wrap-safe sequence snapshot.
 #[derive(Clone, Copy, Debug)]
 pub struct RcuQueue {
     pending: [Option<(RcuKind, u64)>; RCU_QUEUE_CAP],
@@ -76,9 +66,14 @@ pub struct RcuQueue {
     linked: usize,
     /// The number of completed grace periods.
     pub completed_gp: u64,
-    /// The generation kicked by a deferral but not yet completed
-    /// (the `rcu_state` GP-in-progress bit + the requested GP).
-    gp_open: Option<u64>,
+    /// The `rdp->n_cbs_invoked` counterpart (kernel/rcu/tree.c:2685 —
+    /// the cumulative dispatched-callback count, the debugfs
+    /// `rcudata` observer): every `rcu_do_batch` step adds its
+    /// `count`. The flush corpus's `r` echo reads its delta across
+    /// the `rcu_barrier` window.
+    pub n_cbs_invoked: u64,
+    /// An in-flight normal GP, retained across blocked polls.
+    waiting: Option<u64>,
 }
 
 impl RcuQueue {
@@ -92,17 +87,15 @@ impl RcuQueue {
             last: PARTIAL_NULL,
             linked: 0,
             completed_gp: 0,
-            gp_open: None,
+            n_cbs_invoked: 0,
+            waiting: None,
         }
     }
 
-    /// The generation the next enqueued callback waits for: the open
-    /// GP, or a fresh one (which the enqueue then kicks). Stamps
-    /// along the FIFO are therefore non-decreasing.
-    fn open_gp(&mut self) -> u64 {
-        let gen = self.gp_open.unwrap_or(self.completed_gp + 1);
-        self.gp_open = Some(gen);
-        gen
+    /// A callback arriving after the wait started cannot share it.
+    fn stamp(&self) -> u64 {
+        self.completed_gp
+            .wrapping_add(1 + u64::from(self.waiting.is_some()))
     }
 
     /// `call_rcu()`: defer `kind` until the grace period it stamps.
@@ -110,7 +103,7 @@ impl RcuQueue {
         if self.pending_len() >= RCU_QUEUE_CAP {
             return Err(SlabError::RcuQueueOverflow);
         }
-        let stamp = self.open_gp();
+        let stamp = self.stamp();
         self.pending[self.len] = Some((kind, stamp));
         self.len += 1;
         Ok(())
@@ -138,7 +131,7 @@ impl RcuQueue {
         // the next PFN and the awaited grace period until promoted to
         // the FIFO.
         slabmem::set_list_next(model, pfn, PARTIAL_NULL)?;
-        let stamp = self.open_gp();
+        let stamp = self.stamp();
         slabmem::set_list_prev(model, pfn, stamp)?;
         if self.linked == 0 {
             self.first = pfn;
@@ -186,13 +179,13 @@ impl RcuQueue {
         let mut n = 0;
         for slot in &self.pending[..self.len] {
             match slot {
-                Some((_, stamp)) if *stamp <= self.completed_gp => n += 1,
+                Some((_, stamp)) if rcu::gp::ULONG_CMP_GE(self.completed_gp, *stamp) => n += 1,
                 _ => return Ok(n),
             }
         }
         let mut pfn = self.first;
         for _ in 0..self.linked {
-            if slabmem::list_prev(model, pfn)? > self.completed_gp {
+            if rcu::gp::ULONG_CMP_LT(self.completed_gp, slabmem::list_prev(model, pfn)?) {
                 break;
             }
             n += 1;
@@ -344,12 +337,23 @@ pub fn synchronize_rcu(
     model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
 ) -> Result<usize, SlabError> {
-    // The grace period completes before its callbacks run: the open
-    // deferral-GP advances (a synchronize with none open still waits
-    // one full GP of its own), then only the DONE prefix dispatches.
-    let gen = state.rcu.gp_open.unwrap_or(state.rcu.completed_gp + 1);
-    state.rcu.gp_open = None;
-    state.rcu.completed_gp = gen;
+    dispatch_batch(state, model, zonelist, usize::MAX)
+}
+
+fn dispatch_batch(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    zonelist: &[usize],
+    limit: usize,
+) -> Result<usize, SlabError> {
+    // An entrained barrier can drain a DONE prefix without waiting
+    // through another GP. A synchronize request still needs a full GP.
+    if limit == usize::MAX || state.rcu.done_prefix(model)? == 0 {
+        if !task::poll_grace_period(&mut state.rcu.waiting) {
+            return Err(SlabError::RcuGracePending);
+        }
+        state.rcu.completed_gp = state.rcu.completed_gp.wrapping_add(1);
+    }
     // The rcu_do_batch quantum (tree.c:2613-2615
     // `bl = blimit.max(pending >> div)`): the quantum excess stays
     // DONE for the next pass (this op IS the scripted raise). The
@@ -359,7 +363,7 @@ pub fn synchronize_rcu(
     let done = state.rcu.done_prefix(model)?;
     let quantum = DEFAULT_RCU_BLIMIT.max(done >> RCU_DIVISOR);
     let mut dispatched = 0usize;
-    for _ in 0..done.min(quantum) {
+    for _ in 0..done.min(quantum).min(limit) {
         let (kind, _) = state.rcu.pending[0].expect("dense RCU queue");
         state.rcu.dispatching = true;
         let ran = match kind {
@@ -377,6 +381,28 @@ pub fn synchronize_rcu(
         ran?;
         state.rcu.pop_completed(model)?;
         dispatched += 1;
+        state.rcu.n_cbs_invoked += 1;
     }
     Ok(dispatched)
+}
+
+/// The FIFO position of Linux's barrier callback (tree.c:3830).
+/// Enqueues by earlier callbacks land behind that position.
+pub fn rcu_barrier(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    zonelist: &[usize],
+) -> Result<(), SlabError> {
+    let mut remaining = state.rcu.pending_len();
+    while remaining != 0 {
+        // A late first arrival can be stamped one GP beyond an
+        // interrupted wait. Only that earlier wait may finish empty.
+        let resuming = state.rcu.waiting.is_some();
+        let ran = dispatch_batch(state, model, zonelist, remaining)?;
+        if ran == 0 && !resuming {
+            return Err(SlabError::RcuBarrierStall);
+        }
+        remaining -= ran;
+    }
+    Ok(())
 }

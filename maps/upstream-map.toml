@@ -139,11 +139,21 @@ evidence = ["rust/arch/x86/kernel/tsc/tests/tsc_tests.rs (incl. the golden-L127 
 
 [[unit]]
 id = "crate-rcu"
-upstream = ["rust/kernel/rcu/tree.c", "rust/kernel/rcu/tree_plugin.h"]
-symbols = ["rcu_start_this_gp", "call_rcu → rcu_segcblist enqueue boot subset"]
-rust = ["rust/kernel/rcu/src/"]
+upstream = ["kernel/rcu/tree.c", "kernel/rcu/tree_plugin.h", "kernel/rcu/rcu_segcblist.c", "include/linux/sched.h"]
+symbols = ["rcu_start_this_gp", "call_rcu", "rcu_note_context_switch", "__rcu_read_unlock", "rcu_do_batch", "rcu_segcblist_entrain"]
+rust = ["rust/kernel/rcu/src/", "rust/kernel/task/src/"]
 status = "partial-model"
-evidence = ["tools/oracle/rcu/", "docs/design/rcu-callback-slice.md"]
+deviations = ["Serialized BSP, explicit remote QS, bounded task pool"]
+evidence = ["tools/oracle/rcu/", "docs/design/rcu-callback-slice.md", "docs/evidence/repair/"]
+
+[[unit]]
+id = "crate-irq-work"
+upstream = ["kernel/irq_work.c", "include/linux/smp_types.h", "mm/slub.c"]
+symbols = ["irq_work_claim", "irq_work_single", "deferred_percpu_work_fn"]
+rust = ["rust/kernel/irq_work/src/", "rust/mm/slub/src/defer.rs", "rust/mm/slub/src/free.rs"]
+status = "partial-model"
+deviations = ["Local non-lazy claim and execution flags only. No vector delivery or remote synchronization."]
+evidence = ["tools/oracle/reclaim/", "docs/evidence/repair/"]
 
 [[unit]]
 id = "crate-workqueue"
@@ -182,10 +192,10 @@ evidence = ["docs/design/concurrency-slice.md"]
 [[unit]]
 id = "crate-xarray"
 upstream = ["lib/xarray.c"]
-symbols = ["xa_store", "xa_erase", "xas-family boot subset"]
+symbols = ["xa_load", "xa_store", "xa_erase", "xas-family boot subset"]
 rust = ["rust/lib/xarray/src/"]
 status = "partial-model"
-evidence = ["tools/oracle/xarray/"]
+evidence = ["tools/oracle/xarray/", "docs/evidence/repair/"]
 
 [[unit]]
 id = "crate-list"
@@ -917,15 +927,15 @@ symbols = ["kmem_cache_alloc_node", "kmem_cache_zalloc", "kmem_cache_shrink", "_
 rust = ["rust/mm/slub/src/shrink.rs", "rust/mm/slub/src/sheaf.rs", "rust/mm/slub/src/slab.rs", "rust/mm/slub/src/rcu.rs"]
 kconfig = ["CONFIG_SLUB", "CONFIG_SMP", "CONFIG_TREE_RCU"]
 status = "partial-model"
-deviations = ["Single node and current CPU flush, bounded external queue, no reader-side grace periods or runtime hotplug"]
-evidence = ["rust/mm/slub/tests/shrink_tests.rs", "docs/evidence/cache-shrink/", "docs/evidence/review-8ccb9f7/"]
+deviations = ["Single node, serialized online CPU sweep, no runtime hotplug"]
+evidence = ["docs/evidence/repair/", "rust/mm/slub/tests/shrink_tests.rs", "docs/evidence/cache-shrink/", "docs/evidence/review-8ccb9f7/"]
 
 [[unit]]
 id = "reclaim-retention"
 upstream = ["mm/slub.c"]
-symbols = ["pcs_flush_all", "__pcs_flush_all_cpu", "flush_rcu_sheaf", "rcu_free_sheaf_nobarn", "free_slab", "free_large_kmalloc"]
+symbols = ["flush_all_cpus_locked", "slab_mem_going_offline_callback", "flush_all_rcu_sheaves", "pcs_flush_all", "__pcs_flush_all_cpu", "flush_rcu_sheaf", "rcu_free_sheaf_nobarn", "free_slab", "free_large_kmalloc"]
 rust = ["rust/mm/slub/src/rcu.rs", "rust/mm/slub/src/flush.rs", "rust/mm/slub/src/sheaf.rs", "rust/mm/slub/src/large.rs"]
 kconfig = ["CONFIG_SLUB", "CONFIG_SMP", "CONFIG_TREE_RCU"]
 status = "partial-model"
-deviations = ["External enqueue remains bounded. Nested overflow uses detached slab links. Current CPU flush and simulated grace periods only. Large frees retain the model buddy-first error path."]
-evidence = ["rust/mm/slub/tests/rcu_tests.rs", "rust/mm/slub/tests/flush_tests.rs", "docs/evidence/reclaim/", "docs/evidence/review-8ccb9f7/"]
+deviations = ["External enqueue remains bounded. Nested overflow uses detached slab links. Task-gated GP with local SLUB queue and serialized flush. Large frees retain the model buddy-first error path."]
+evidence = ["docs/evidence/repair/", "rust/mm/slub/tests/rcu_tests.rs", "rust/mm/slub/tests/flush_tests.rs", "docs/evidence/reclaim/", "docs/evidence/review-8ccb9f7/"]

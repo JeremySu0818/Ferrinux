@@ -5,22 +5,11 @@
 # Grammar: the slub-init oracle superset (tools/oracle/slub-init/
 # oracle_main.c main + the mirror rust/mm/slub/tests/
 # slub_init_oracle_dump.rs, FERRINUX_SLUBINIT_SCENARIOS) — S/B/I/A/E/F/
-# G/H/K/C/P/U/T/D/R plus the reclaim addition X (the grace-period
-# ADVANCE: M-B.33's machine-faithful stub (case 'X') completes the
-# open (kicked) GP, then dispatches ONLY the DONE prefix — entries
-# stamped at or below that generation (__call_rcu_common's
-# rcu_seq_snap analogue) — in the pin's rcu_do_batch quantum
-# max(DEFAULT_RCU_BLIMIT=10, done >> 7) (tree.c:2613-2615), popping
-# each entry BEFORE invoking (the extraction leg), so a call_rcu from
-# a running callback joins a LATER advance and the quantum excess
-# stays DONE for the next X. The mirror calls the production
-# slub::rcu::synchronize_rcu (same stamps, same generation, same
-# quantum — M-B.33's shared-stub parity, docs/design/
-# slub-rcuqueue-machine.md) and echoes its RETURNED dispatched count
-# (the rcu_do_batch return leg, tree.c:2684). GP completion here is
-# the harness's scripted single-CPU advance of that machine — the
-# real GP machine replays these shapes in tools/oracle/rcu
-# (corpus-task slub-* scenarios).
+# G/H/K/C/P/U/T/D/R. v/u enter and leave a reader. X runs one
+# batch through frozen tree RCU (rcu/slub.c) or slub::rcu in Rust.
+# X -1 means blocked. W records the surviving FIFO. The r barrier
+# waits for its entry prefix. f <cache> <index> frees the zero-based
+# live allocation in insertion order (F still pops the newest).
 #
 # Legs (rcu120 = C-created cache size 120 flags 0x200 =
 # SLAB_TYPESAFE_BY_RCU — 1 << 9 in include/linux/slab.h and
@@ -116,14 +105,62 @@
 #       alloc_empty_sheaf(__GFP_NOWARN) bootstrap leg (the sheaf
 #       memory's kmalloc slab moves the Q/N lines); X 0 control.
 #
-# M-B.38 (the flush row recheck) — the SHRINK/FLUSH ops land on the
-# C harness (tools/oracle/slub-init/oracle_main.c: ops s =
+# M-B.38 (the flush row recheck) — the SHRINK/FLUSH family (tag
+# `flush`). Grammar additions on the C harness
+# (tools/oracle/slub-init/oracle_main.c: ops s =
 # kmem_cache_shrink (echo "s <name> <ret> <drained-online-cpus>"),
 # r = flush_all_rcu_sheaves (echo "r <rcu-dispatched>" + D record),
 # o = slab_mem_going_offline_callback (echo "o <ret>"); the D op now
 # also marks the cpu OFFLINE for the for_each_online_cpu legs). The
-# tools/oracle/slub-init/scenarios.txt header is authoritative; the
-# `flush`-tagged scenarios ride the NEXT unit commit.
+# BUDDY FIXTURE upgrade (same commit): free_frozen now runs the pin's
+# __free_one_page merge loop + the alloc side __rmqueue_smallest
+# (ascending scan + expand) over a PageBuddy order table — the queue
+# fixture could never coalesce, and the drain's multi-slab discard is
+# the first corpus shape that frees an aligned adjacent pair (the
+# 4 legacy corpora never reach the merge legs: regression-proven
+# byte-identical). The tools/oracle/slub-init/scenarios.txt header
+# is authoritative.
+#   fl-drain-before-shrink — P1 (docs/design/flush-recheck.md §4):
+#       objects parked in cpu0's main sheaf (U-released F pushes)
+#       while P-hold frees route to the slabs; the s drain returns
+#       the parked objects so drained slabs reach free == objects
+#       and are DISCARDED at THIS shrink (the drain-AFTER-shrink
+#       mutant promotes instead — divergent L/Q/N + ret).
+#   fl-dead-cpu-separate — P2: T 2 allocations, T 0, D 2 (the
+#       separate CPUHP_SLUB_DEAD drain leg), then s: the drain
+#       covers only ONLINE cpus (the dead slot is never iterated);
+#       conservation + the Q/N witnesses (the include-dead-cpu
+#       mutant is VACUOUS-by-invariant — the dead pcs are empty
+#       after teardown — pre-recorded).
+#   fl-promote-order — P4: ten P-hold frees spread the partials'
+#       free counts; after s the A offsets walk the rebuilt partial
+#       list — MOST-FILLED-FIRST (the splice from bucket 31 down);
+#       a forward-bucket mutant reverses the offsets.
+#   fl-skip-unused — P3: only cpu0 has used pcs (the bootstrap
+#       sheaf slots are empty); "s ... 1" (drained 1 of 4) is the
+#       has_pcs_used-skip witness (the no-gate mutant drains 4 —
+#       DETECTED via the echo).
+#   fl-rcu-sheaves-barrier — P5/P6: the rd-rcu-sheaf-defer prefix
+#       (Y 0, 29 W pushes — the full rcu_free sheaf QUEUED in the
+#       dpw, D 0 1 1, the 29th push re-bootstraps) then r: the
+#       deferred_work_barrier FIRST delivers the queued sheaf (D
+#       0 0 0 after), the unconditional rcu_free drain hands the
+#       re-bootstrapped sheaf over, and the rcu_barrier leg
+#       dispatches BOTH to quiescence (echo "r 2"); the
+#       barrier-LAST mutant leaves the dpw sheaf undispatched
+#       ("r 1").
+#   fl-mem-offline — P7: cpu0 used + o: EVERY registry cache
+#       flushed + do-shrunk (the boot-era partial slabs collapse;
+#       Q/V/L/N witnesses). Mutant outcomes (probes run): gating only
+#       the flush leg for sheaves-less caches is VACUOUS (the
+#       has_pcs_used gate inside already drains 0 cpus) — as
+#       predicted; skipping the whole sweep for them was PREDICTED
+#       DETECTED but measured VACUOUS: every boot cache holds AT
+#       MOST one partial slab at sweep time (the L witnesses), and a
+#       single-member promote is order-invariant; the LIFO F grammar
+#       cannot create two different-fill partials of one sheaves-less
+#       cache (corpus-grammar bound — gap recorded in
+#       docs/inventory/08-functional-obligations.md).
 
 S rc-advance-nobarn nobarn
 B 1000 0 0
@@ -3454,3 +3491,617 @@ C dfr460 460 0 0 0 0 0
 A dfr460 2
 W dfr460 1
 X
+
+S fl-drain-before-shrink flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+I
+C dfr460 460 0 0 0 0 0
+A dfr460 5
+A dfr460 3
+P dfr460 sheaf
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+U dfr460 sheaf
+F dfr460
+F dfr460
+F dfr460
+s dfr460
+A dfr460 2
+
+S fl-dead-cpu-separate flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+I
+C dfr460 460 0 0 0 0 0
+T 2
+A dfr460 8
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+T 0
+D 2
+s dfr460
+A dfr460 3
+
+S fl-promote-order flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+I
+C dfr460 460 0 0 0 0 0
+A dfr460 10
+P dfr460 sheaf
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+F dfr460
+U dfr460 sheaf
+s dfr460
+A dfr460 3
+
+S fl-skip-unused flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+I
+C dfr460 460 0 0 0 0 0
+A dfr460 5
+s dfr460
+
+S fl-rcu-sheaves-barrier flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+I
+C dfr460 460 0 0 0 0 0
+A dfr460 29
+Y 0
+W dfr460 29
+r
+
+S fl-mem-offline flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+I
+C dfr460 460 0 0 0 0 0
+A dfr460 5
+o
+A dfr460 2
+# A preempted reader holds the sheaf callback. After unlock the
+# entrained barrier releases it but leaves its nested slab on W.
+S rc-reader-barrier nested
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+C rcu120 120 200 0 0 0 0
+T 2
+A rcu120 250
+H rcu120 184
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+R rcu120 2
+T 0
+v
+D 2
+X
+u
+r 0
+S fl-sheafless-control flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+I
+C plain128 128 800 0 0 0 0
+A plain128 60
+f plain128 0
+S fl-sheafless-offline flush
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+I
+C plain128 128 800 0 0 0 0
+A plain128 60
+f plain128 0
+o

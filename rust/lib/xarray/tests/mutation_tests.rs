@@ -27,7 +27,8 @@ fn lock() -> MutexGuard<'static, ()> {
 /// The fresh-environment opener every test starts with.
 fn begin(cap: usize) -> MutexGuard<'static, ()> {
     let g = lock();
-    xa_env_reset(cap);
+    // SAFETY: serialized fresh scenario with no surviving node users.
+    unsafe { xa_env_reset(cap) };
     g
 }
 
@@ -70,7 +71,7 @@ fn head(xa: &XArray) -> u64 {
 fn cb_chain_ids() -> Vec<usize> {
     let rdp = rcu_data_this_cpu();
     let mut ids = Vec::new();
-    let mut p = rdp.cblist.head;
+    let mut p = rdp.cblist.head();
     while !p.is_null() {
         let node_addr = p as u64 - XA_NODE_RCU_HEAD_OFFSET as u64;
         ids.push(
@@ -724,14 +725,14 @@ fn xas_destroy_frees_without_grace_period() {
         assert!(xas.nomem(GFP_KERNEL));
         assert_eq!(node_cache().n_alloc, 1);
         assert_eq!(node_cache().n_free, 0);
-        assert!(rcu_data_this_cpu().cblist.head.is_null());
+        assert!(rcu_data_this_cpu().cblist.head().is_null());
         // destroy: the xa_alloc chain freed SYNCHRONOUSLY via the
         // direct radix_tree_node_rcu_free call — no call_rcu, no GP
         // (xarray.c:270-280).
         xas.destroy();
         assert_eq!(node_cache().n_free, 1);
         assert_eq!(node_cache().free_count(), 8);
-        assert!(rcu_data_this_cpu().cblist.head.is_null()); // no GP needed
+        assert!(rcu_data_this_cpu().cblist.head().is_null()); // no GP needed
     }
 }
 

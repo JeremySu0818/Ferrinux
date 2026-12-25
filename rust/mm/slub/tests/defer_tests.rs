@@ -14,17 +14,15 @@ use buddy::{
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
-use slub::defer::{
-    defer_free, defer_rcu_sheaf, kfree_nolock, run_deferred_work, DEFER_QUEUE_CAP,
-};
+use slub::defer::{defer_free, defer_rcu_sheaf, kfree_nolock, run_deferred_work, DEFER_QUEUE_CAP};
 use slub::free::__kfree_rcu_sheaf;
-use slub::rcu::RcuKind;
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
+use slub::rcu::RcuKind;
 use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
 use slub::slab::{
-    alloc_from_new_slab, object_address, object_index, SlabError, NUMA_NO_NODE,
-    SLAB_ALLOC_DEFAULT, SLAB_FREE_NOLOCK,
+    alloc_from_new_slab, object_address, object_index, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    SLAB_FREE_NOLOCK,
 };
 use slub::slabmem;
 
@@ -375,17 +373,14 @@ fn kfree_rcu_sheaf_detach_direct_callrcu_arm() {
     let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].rcu_free = s1;
     for o in &objs {
-        assert!(__kfree_rcu_sheaf(
-            &mut state,
-            &mut model,
-            &zonelist,
-            a,
-            *o,
-            SLAB_FREE_NOLOCK
-        )
-        .unwrap());
+        assert!(
+            __kfree_rcu_sheaf(&mut state, &mut model, &zonelist, a, *o, SLAB_FREE_NOLOCK).unwrap()
+        );
     }
-    assert_eq!(state.cache_sheaves[a as usize].percpu[0].rcu_free, SHEAF_NONE);
+    assert_eq!(
+        state.cache_sheaves[a as usize].percpu[0].rcu_free,
+        SHEAF_NONE
+    );
     let sh = state.sheaf_pool.get(s1).unwrap();
     assert_eq!(sh.size, 4);
     assert_eq!(sh.node, 0); // `numa_node_id()`
@@ -413,15 +408,9 @@ fn kfree_rcu_sheaf_detach_irqs_defer_arm() {
     let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].rcu_free = s1;
     for o in &objs {
-        assert!(__kfree_rcu_sheaf(
-            &mut state,
-            &mut model,
-            &zonelist,
-            a,
-            *o,
-            SLAB_FREE_NOLOCK
-        )
-        .unwrap());
+        assert!(
+            __kfree_rcu_sheaf(&mut state, &mut model, &zonelist, a, *o, SLAB_FREE_NOLOCK).unwrap()
+        );
     }
     assert_eq!(state.rcu.pending_len(), 0);
     assert_eq!(state.deferred[0].sheaf_pending_len(), 1);
@@ -433,10 +422,8 @@ fn kfree_rcu_sheaf_detach_irqs_defer_arm() {
     );
     assert_eq!(state.deferred[0].sheaf_pending_len(), 0);
     assert_eq!(state.rcu.pending_len(), 1);
-    assert!(
-        matches!(state.rcu.pending_slice()[0],
-                 Some((RcuKind::Sheaf(s, c), _)) if s == s1 && c == a)
-    );
+    assert!(matches!(state.rcu.pending_slice()[0],
+                 Some((RcuKind::Sheaf(s, c), _)) if s == s1 && c == a));
 }
 
 /// The `rcu_sheaves` drain is the llist HEAD order —
@@ -463,10 +450,8 @@ fn rcu_sheaves_drain_order_is_llist_newest_first() {
                  Some((RcuKind::Sheaf(s, _), _)) if s == s2),
         "s2 (newest) drains FIRST"
     );
-    assert!(
-        matches!(state.rcu.pending_slice()[1],
-                 Some((RcuKind::Sheaf(s, _), _)) if s == s1)
-    );
+    assert!(matches!(state.rcu.pending_slice()[1],
+                 Some((RcuKind::Sheaf(s, _), _)) if s == s1));
 }
 
 /// The `objects` drain runs MOST-RECENT-FIRST (the llist head
@@ -504,12 +489,8 @@ fn objects_drain_order_is_llist_newest_first() {
     );
     // And the second link is the FIRST-drained (newest-deferred)
     // one (the whole LIFO chain, newest deferral deepest).
-    let next = slabmem::get_freepointer(&model, 914, s.size, s.offset, head as u32)
-        .unwrap();
-    assert_eq!(
-        next as u32,
-        object_index(914, s.size, objs[1]).unwrap()
-    );
+    let next = slabmem::get_freepointer(&model, 914, s.size, s.offset, head as u32).unwrap();
+    assert_eq!(next as u32, object_index(914, s.size, objs[1]).unwrap());
 }
 
 /// All queues share the ONE `irq_work`: the second queue's
@@ -619,4 +600,77 @@ fn deferred_work_is_per_cpu() {
         (1, 0)
     );
     assert_eq!(state.deferred[1].pending_len(), 0);
+}
+
+#[test]
+fn rejected_full_sheaf_keeps_prior_entries_and_unlocks() {
+    for irq_off in [false, true] {
+        let mut model = seeded_model();
+        let mut state = SlubState::new();
+        let (a, _, objs) = setup_with_objects(&mut state, &mut model, 908, 4);
+        let id = state.sheaf_pool.alloc(a, 4).unwrap();
+        state.cache_sheaves[a as usize].percpu[0].rcu_free = id;
+        state.cpus[0].interrupts_enabled = !irq_off;
+        let cap = if irq_off {
+            DEFER_QUEUE_CAP
+        } else {
+            slub::rcu::RCU_QUEUE_CAP
+        };
+        for _ in 0..cap {
+            let fill = state.sheaf_pool.alloc(a, 4).unwrap();
+            if irq_off {
+                defer_rcu_sheaf(&mut state, a, fill).unwrap();
+            } else {
+                state.rcu.call_rcu(RcuKind::SheafNoBarn(fill, a)).unwrap();
+            }
+        }
+        let push = |st: &mut SlubState, m: &mut Model, o| {
+            __kfree_rcu_sheaf(st, m, &[ZONE_DMA], a, o, SLAB_FREE_NOLOCK)
+        };
+        for o in &objs[..3] {
+            assert!(push(&mut state, &mut model, *o).unwrap());
+        }
+        assert_eq!(
+            push(&mut state, &mut model, objs[3]),
+            Err(if irq_off {
+                SlabError::SheafDeferQueueOverflow
+            } else {
+                SlabError::RcuQueueOverflow
+            })
+        );
+        assert_eq!(state.cache_sheaves[a as usize].percpu[0].rcu_free, id);
+        assert_eq!(state.sheaf_pool.get(id).unwrap().size, 3);
+        assert!(state.sheaf_trylock(a));
+        state.sheaf_unlock(a).unwrap();
+        if irq_off {
+            assert_eq!(
+                run_deferred_work(&mut state, &mut model, &[ZONE_DMA]),
+                Err(SlabError::RcuQueueOverflow)
+            );
+        } else {
+            slub::rcu::synchronize_rcu(&mut state, &mut model, &[ZONE_DMA]).unwrap();
+        }
+        assert!(push(&mut state, &mut model, objs[3]).unwrap());
+        assert_eq!(&state.sheaf_pool.get(id).unwrap().objects[..4], &objs[..]);
+    }
+}
+
+#[test]
+fn rejected_object_retains_remaining_work_on_target_cpu() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _, objs) = setup_with_objects(&mut state, &mut model, 908, 3);
+    state.current_cpu = 1;
+    defer_free(&mut state, a, objs[0]).unwrap();
+    defer_free(&mut state, a, ZONE_BASE + 900 * 4096).unwrap();
+    defer_free(&mut state, a, objs[1]).unwrap();
+    let id = state.sheaf_pool.alloc(a, 4).unwrap();
+    defer_rcu_sheaf(&mut state, a, id).unwrap();
+    state.current_cpu = 0;
+    assert!(slub::flush::deferred_work_barrier(&mut state, &mut model, &[ZONE_DMA]).is_err());
+    assert_eq!(state.current_cpu, 0);
+    assert_eq!(state.deferred[1].pending_len(), 2);
+    assert_eq!(state.deferred[1].sheaf_pending_len(), 1);
+    assert!(state.deferred[1].irq_work_queued());
+    assert_eq!(slabmem::inuse(&model, 908).unwrap(), 2);
 }

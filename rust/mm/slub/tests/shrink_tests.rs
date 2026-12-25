@@ -392,3 +392,25 @@ fn shrink_discard_reverses_the_partial_walk() {
         ]
     );
 }
+
+#[test]
+fn offline_promotes_sheafless_partials() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let mut cache = test_cache("offline");
+    cache.sheaf_capacity = 0;
+    let a = state.registry.insert(cache).unwrap();
+    make_slab(&mut state, &mut model, a, 3001, 63);
+    make_slab(&mut state, &mut model, a, 3002, 60);
+    assert_eq!(
+        state.node_lists[a as usize].partial_at(&model, 0).unwrap(),
+        3002
+    );
+    assert_eq!(
+        slub::flush::slab_mem_going_offline_callback(&mut state, &mut model, &[ZONE_DMA]),
+        Ok(0)
+    );
+    let lists = &state.node_lists[a as usize];
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 3001);
+    assert_eq!(lists.partial_at(&model, 1).unwrap(), 3002);
+}

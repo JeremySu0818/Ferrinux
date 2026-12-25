@@ -34,6 +34,13 @@ constants to Linux, ABI or configuration. Keep fixture assertions in tests.
   other. Keep unobserved or deferred requirements open. Report discrepancies.
   Never adjust expectations to fit observed output.
 
+For cross-subsystem claims, drive the producer through the consumer on the
+same live objects. A separate replay cannot prove the connection. For deferred
+release, hold a reader across enqueue, observe the blocked wait and retry,
+then check which objects remain after a nested enqueue. Use pinned code for
+the decisive reference transition. If omitting a required branch leaves the
+observations unchanged, add a distinguishing case or keep the gate open.
+
 ## Per change
 
 1. Trace pinned callers, data layouts, configuration, synchronization and

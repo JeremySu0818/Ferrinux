@@ -37,16 +37,16 @@ fn layout_pins() {
     // struct rcu_cblist (rcu_segcblist.h:24-28): head@0, tail@8,
     // len@16, size 24.
     assert_eq!(size_of::<RcuCblist>(), 24);
-    assert_eq!(offset_of!(RcuCblist, head), 0);
-    assert_eq!(offset_of!(RcuCblist, tail), 8);
+    assert_eq!(RcuCblist::HEAD_OFFSET, 0);
+    assert_eq!(RcuCblist::TAIL_OFFSET, 8);
     assert_eq!(offset_of!(RcuCblist, len), 16);
     // struct rcu_segcblist (rcu_segcblist.h:183-193, plain-long len —
     // NOCB unset): head@0, tails[4]@8, gp_seq[4]@40, len@104,
     // seglen[4]@112, flags@144, size 152, align 8.
     assert_eq!(size_of::<SegCbList>(), 152);
     assert_eq!(align_of::<SegCbList>(), 8);
-    assert_eq!(offset_of!(SegCbList, head), 0);
-    assert_eq!(offset_of!(SegCbList, tails), 8);
+    assert_eq!(SegCbList::HEAD_OFFSET, 0);
+    assert_eq!(SegCbList::TAIL_OFFSET, 8);
     assert_eq!(offset_of!(SegCbList, gp_seq), 40);
     assert_eq!(offset_of!(SegCbList, len), 104);
     assert_eq!(offset_of!(SegCbList, seglen), 112);
@@ -83,7 +83,7 @@ impl Pool {
         )
     }
     fn ptr(&mut self, id: usize) -> *mut RcuHead {
-        self.0[id].as_mut()
+        Box::as_mut_ptr(&mut self.0[id])
     }
     fn id_of(&self, p: *mut RcuHead) -> usize {
         self.0
@@ -110,7 +110,7 @@ fn chain_ids(mut p: *mut RcuHead, pool: &Pool) -> Vec<usize> {
 /// The position of a tail slot along the full chain: 0 for &head,
 /// k+1 when the slot is the `next` of pool slot k.
 fn tail_pos(t: *mut *mut RcuHead, s: &SegCbList, pool: &Pool) -> usize {
-    if t == &raw const s.head as *mut *mut RcuHead {
+    if t == s.head_slot() as *mut *mut RcuHead {
         return 0;
     }
     for (k, b) in pool.0.iter().enumerate() {
@@ -124,7 +124,7 @@ fn tail_pos(t: *mut *mut RcuHead, s: &SegCbList, pool: &Pool) -> usize {
 /// The four segment boundaries along the chain (positions of the
 /// tail slots).
 fn bounds(s: &SegCbList, pool: &Pool) -> [usize; RCU_CBLIST_NSEGS] {
-    core::array::from_fn(|i| tail_pos(s.tails[i], s, pool))
+    core::array::from_fn(|i| tail_pos(s.tails()[i], s, pool))
 }
 
 /// The structural invariants of a quiesced segcblist (no extraction
@@ -133,7 +133,7 @@ fn check_quiescent(s: &SegCbList, pool: &Pool) {
     // len == the sum of the segment lengths.
     assert_eq!(s.n_cbs(), s.n_segment_cbs(), "len == sum seglen");
     // The chain walk matches n_cbs.
-    let chain = chain_ids(s.head, pool);
+    let chain = chain_ids(s.head(), pool);
     assert_eq!(chain.len() as i64, s.n_cbs(), "chain == n_cbs");
     // The tail positions are monotonic; the NEXT tail terminates the
     // chain.
@@ -173,7 +173,11 @@ fn init_enables_and_aliases() {
     assert!(s.is_empty());
     for i in 0..RCU_CBLIST_NSEGS {
         assert_eq!(s.get_seglen(i), 0);
-        assert_eq!(s.tails[i], &raw mut s.head, "tail {i} aliases head");
+        assert_eq!(
+            s.tails()[i],
+            s.head_slot().cast_mut(),
+            "tail {i} aliases head"
+        );
     }
     assert!(!s.ready_cbs());
     assert!(!s.pend_cbs());
@@ -200,7 +204,7 @@ fn enqueue_is_fifo_in_next() {
     }
     // All callbacks land in the NEXT segment (rcu_segcblist.c:334),
     // FIFO (the tail splices :336-338).
-    assert_eq!(chain_ids(s.head, &pool), vec![0, 1, 2, 3]);
+    assert_eq!(chain_ids(s.head(), &pool), vec![0, 1, 2, 3]);
     assert_eq!(
         [
             s.get_seglen(0),
@@ -231,7 +235,7 @@ fn entrain_lands_in_the_oldest_open_segment() {
         // entrain while NEXT is the last non-empty segment.
         assert!(s.entrain(pool.ptr(2)));
     }
-    assert_eq!(chain_ids(s.head, &pool), vec![0, 1, 2]);
+    assert_eq!(chain_ids(s.head(), &pool), vec![0, 1, 2]);
     assert_eq!(s.n_cbs(), 3);
     check_quiescent(&s, &pool);
 
@@ -245,7 +249,7 @@ fn entrain_lands_in_the_oldest_open_segment() {
     assert_eq!(s.get_seglen(RCU_WAIT_TAIL), 3);
     assert_eq!(s.get_seglen(RCU_NEXT_TAIL), 0);
     unsafe { assert!(s.entrain(pool.ptr(3))) };
-    assert_eq!(chain_ids(s.head, &pool), vec![0, 1, 2, 3]);
+    assert_eq!(chain_ids(s.head(), &pool), vec![0, 1, 2, 3]);
     assert_eq!(s.get_seglen(RCU_WAIT_TAIL), 4);
     assert_eq!(s.n_cbs(), 4);
     check_quiescent(&s, &pool);
@@ -280,8 +284,8 @@ fn accelerate_labels_and_merges() {
     );
     assert_eq!(s.gp_seq[RCU_WAIT_TAIL], gs);
     assert_eq!(s.gp_seq[RCU_NEXT_READY_TAIL], gs);
-    assert_eq!(s.tails[1], s.tails[3]);
-    assert_eq!(s.tails[2], s.tails[3]);
+    assert_eq!(s.tails()[1], s.tails()[3]);
+    assert_eq!(s.tails()[2], s.tails()[3]);
     assert_eq!(s.n_cbs(), 2);
     check_quiescent(&s, &pool);
 
@@ -368,7 +372,7 @@ fn advance_moves_done_and_compacts() {
     assert_eq!(s.get_seglen(RCU_WAIT_TAIL), 0);
     check_quiescent(&s, &pool);
     // DONE order preserved: 0,1,2 then 3,4.
-    assert_eq!(chain_ids(s.head, &pool), vec![0, 1, 2, 3, 4]);
+    assert_eq!(chain_ids(s.head(), &pool), vec![0, 1, 2, 3, 4]);
 }
 
 #[test]
@@ -400,12 +404,12 @@ fn extract_insert_done_roundtrip() {
     cb.init();
     unsafe { s.extract_done_cbs(&mut cb) };
     assert_eq!(cb.len, 3);
-    assert_eq!(chain_ids(cb.head, &pool), vec![0, 1, 2]);
-    assert!(s.head.is_null());
+    assert_eq!(chain_ids(cb.head(), &pool), vec![0, 1, 2]);
+    assert!(s.head().is_null());
     assert_eq!(s.get_seglen(RCU_DONE_TAIL), 0);
     assert_eq!(s.n_cbs(), 3); // the documented disagree
     for i in 0..RCU_CBLIST_NSEGS {
-        assert_eq!(s.tails[i], &raw mut s.head, "aliases re-pointed");
+        assert_eq!(s.tails()[i], s.head_slot().cast_mut(), "aliases re-pointed");
     }
 
     // Insert onto a fresh list: counts THEN the list (:637-640).
@@ -414,9 +418,9 @@ fn extract_insert_done_roundtrip() {
     s2.insert_count(&cb);
     unsafe { s2.insert_done_cbs(&mut cb) };
     assert_eq!(s2.n_cbs(), 3);
-    assert_eq!(chain_ids(s2.head, &pool), vec![0, 1, 2]);
+    assert_eq!(chain_ids(s2.head(), &pool), vec![0, 1, 2]);
     assert_eq!(s2.get_seglen(RCU_DONE_TAIL), 3);
-    assert!(cb.head.is_null());
+    assert!(cb.head().is_null());
     check_quiescent(&s2, &pool);
 }
 
@@ -442,8 +446,8 @@ fn extract_insert_pend_roundtrip() {
     cb.init();
     unsafe { s.extract_pend_cbs(&mut cb) };
     assert_eq!(cb.len, 3);
-    assert_eq!(chain_ids(cb.head, &pool), vec![0, 1, 2]);
-    assert!(s.head.is_null());
+    assert_eq!(chain_ids(cb.head(), &pool), vec![0, 1, 2]);
+    assert!(s.head().is_null());
     assert!(!s.pend_cbs());
     for i in 0..RCU_CBLIST_NSEGS {
         assert_eq!(s.get_seglen(i), 0);
@@ -456,7 +460,7 @@ fn extract_insert_pend_roundtrip() {
     s2.insert_count(&cb);
     unsafe { s2.insert_pend_cbs(&mut cb) };
     assert_eq!(s2.n_cbs(), 3);
-    assert_eq!(chain_ids(s2.head, &pool), vec![0, 1, 2]);
+    assert_eq!(chain_ids(s2.head(), &pool), vec![0, 1, 2]);
     assert_eq!(s2.get_seglen(RCU_NEXT_TAIL), 3);
     check_quiescent(&s2, &pool);
 
@@ -483,16 +487,19 @@ fn merge_moves_everything_and_reinits_src() {
         exp: RCU_GET_STATE_NOT_TRACKED,
     };
     src.accelerate(&gs); // src's 1 cb -> WAIT
-    dst.merge(&mut src);
+                         // SAFETY: initialized stationary lists, heads owned by the live pool.
+    unsafe {
+        dst.merge(&mut src);
+    }
     // dst: 0,1 (NEXT) then 2 (appended by insert_pend) — len 3.
-    assert_eq!(chain_ids(dst.head, &pool), vec![0, 1, 2]);
+    assert_eq!(chain_ids(dst.head(), &pool), vec![0, 1, 2]);
     assert_eq!(dst.n_cbs(), 3);
     // src: re-initialized (rcu_segcblist.c:642).
     assert!(src.is_enabled());
     assert_eq!(src.n_cbs(), 0);
-    assert!(src.head.is_null());
+    assert!(src.head().is_null());
     for i in 0..RCU_CBLIST_NSEGS {
-        assert_eq!(src.tails[i], &raw mut src.head);
+        assert_eq!(src.tails()[i], src.head_slot().cast_mut());
     }
     check_quiescent(&dst, &pool);
     check_quiescent(&src, &pool);
@@ -631,13 +638,19 @@ fn scripted_fuzz_invariants() {
                     // primary list with its contents).
                     let mut t = SegCbList::zeroed();
                     t.init();
-                    t.merge(&mut s);
+                    // SAFETY: initialized stationary lists, heads owned by the live pool.
+                    unsafe {
+                        t.merge(&mut s);
+                    }
                     check_quiescent(&t, &pool);
                     check_quiescent(&s, &pool);
-                    s.merge(&mut t);
+                    // SAFETY: initialized stationary lists, heads owned by the live pool.
+                    unsafe {
+                        s.merge(&mut t);
+                    }
                     assert_eq!(t.n_cbs(), 0);
                     // The chain survived both sweeps.
-                    let _ = chain_ids(s.head, &pool);
+                    let _ = chain_ids(s.head(), &pool);
                 }
             }
             check_quiescent(&s, &pool);

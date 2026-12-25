@@ -249,8 +249,8 @@ pub const DEFER_QS_PENDING: i32 = 1;
 ///
 /// The list-node contract: `entry_addr` is the C's
 /// `&t->rcu_node_entry`; the blkd_tasks links are u64 addresses
-/// whose resolution to storage is [`RcuBlockedTask::by_entry_ref`]
-/// / [`RcuBlockedTask::by_entry_mut`] (the static-pool lookup —
+/// whose resolution to storage is [`RcuBlockedTask::links`]
+/// / [`RcuBlockedTask::set_links`] (the static-pool lookup —
 /// the task crate's storage is address-stable). INVARIANT for every
 /// list leg: the acting task `t` is passed by `&mut` and its entry
 /// address NEVER occurs as a head-or-neighbor address being
@@ -300,16 +300,9 @@ pub trait RcuBlockedTask: crate::reader::RcuTaskState + 'static {
     /// the `next`/`prev` pair write (`__list_add`/`__list_del_init`
     /// legs).
     fn entry_set(&mut self, next: u64, prev: u64);
-    /// Resolve a blkd_tasks link address to its entry for reading —
-    /// the C's `list_entry(addr, struct task_struct,
-    /// rcu_node_entry)` dereference over the static pool; panics on
-    /// an address outside it (fail-loud: only head and pool-entry
-    /// addresses ever occur in the links). `'static` by the pool
-    /// contract (the implementor's storage is a static array —
-    /// `task::task_mut`'s own signature).
-    fn by_entry_ref(addr: u64) -> &'static Self;
-    /// The mutable form (the neighbor-link write legs).
-    fn by_entry_mut(addr: u64) -> &'static mut Self;
+    /// Resolve neighbors without lending a reference beyond this operation.
+    fn links(addr: u64) -> (u64, u64);
+    fn set_links(addr: u64, next: u64, prev: u64);
 }
 
 /// `struct rcu_state` (kernel/rcu/tree.h:356-427) — the GP
@@ -1749,8 +1742,7 @@ impl Machine {
         if addr == self.blkd_head_addr() {
             (self.node.blkd_tasks.next, self.node.blkd_tasks.prev)
         } else {
-            let e = T::by_entry_ref(addr);
-            (e.entry_next(), e.entry_prev())
+            T::links(addr)
         }
     }
 
@@ -1762,7 +1754,7 @@ impl Machine {
             self.node.blkd_tasks.next = next;
             self.node.blkd_tasks.prev = prev;
         } else {
-            T::by_entry_mut(addr).entry_set(next, prev);
+            T::set_links(addr, next, prev);
         }
     }
 
@@ -1821,10 +1813,23 @@ impl Machine {
     /// arms are frozen-but-unreachable; `rdp->cpu_no_qs.b.exp` ≡
     /// false kills the tail report/WARN pair. `t`: C's `current`.
     fn preempt_ctxt_queue<T: RcuBlockedTask>(&mut self, t: &mut T, rdp: &mut RcuData) {
-        let blkd_state: i32 = if self.node.gp_tasks.is_some() { RCU_GP_TASKS } else { 0 }
-            + if self.node.exp_tasks.is_some() { RCU_EXP_TASKS } else { 0 }
-            + if self.node.qsmask & rdp.grpmask != 0 { RCU_GP_BLKD } else { 0 }
-            + if self.node.expmask & rdp.grpmask != 0 { RCU_EXP_BLKD } else { 0 };
+        let blkd_state: i32 = if self.node.gp_tasks.is_some() {
+            RCU_GP_TASKS
+        } else {
+            0
+        } + if self.node.exp_tasks.is_some() {
+            RCU_EXP_TASKS
+        } else {
+            0
+        } + if self.node.qsmask & rdp.grpmask != 0 {
+            RCU_GP_BLKD
+        } else {
+            0
+        } + if self.node.expmask & rdp.grpmask != 0 {
+            RCU_EXP_BLKD
+        } else {
+            0
+        };
         // raw_lockdep_assert_held_rcu_node — env no-op.
         if !rdp.mynode_is_root {
             self.warn_once(WARN_SITE_CTXT_MYNODE); // rdp->mynode != rnp
@@ -1833,8 +1838,7 @@ impl Machine {
             self.warn_once(WARN_SITE_CTXT_LEAF); // !rcu_is_leaf_node
         }
         // "RCU better not be waiting on newly onlined CPUs!"
-        if self.node.qsmaskinitnext & !self.node.qsmaskinit & self.node.qsmask & rdp.grpmask != 0
-        {
+        if self.node.qsmaskinitnext & !self.node.qsmaskinit & self.node.qsmask & rdp.grpmask != 0 {
             self.warn_once(WARN_SITE_CTXT_ONLINING);
         }
         // The decision table. C's `case A | B:` arms are ONE value
@@ -1880,11 +1884,17 @@ impl Machine {
             self.blkd_list_add_tail(t);
         } else if AFTER_EXP_CASES.contains(&blkd_state) {
             // Second+ expedited blocker: just after exp_tasks.
-            let e = self.node.exp_tasks.expect("RCU_EXP_TASKS bit without exp_tasks");
+            let e = self
+                .node
+                .exp_tasks
+                .expect("RCU_EXP_TASKS bit without exp_tasks");
             self.blkd_list_add(t, e);
         } else if AFTER_GP_CASES.contains(&blkd_state) {
             // Second+ normal-GP blocker: just after gp_tasks.
-            let g = self.node.gp_tasks.expect("RCU_GP_TASKS bit without gp_tasks");
+            let g = self
+                .node
+                .gp_tasks
+                .expect("RCU_GP_TASKS bit without gp_tasks");
             self.blkd_list_add(t, g);
         } else {
             self.warn_once(WARN_SITE_CTXT_DEFAULT); // WARN_ON_ONCE(1)
@@ -1935,9 +1945,9 @@ impl Machine {
         // — env.
         if !preempt && t.nesting_get() > 0 {
             self.warn_once(WARN_SITE_NOTE_VOLUNTARY); // WARN_ONCE(
-            // !preempt && rcu_preempt_depth() > 0, "Voluntary
-            // context switch within RCU read-side critical
-            // section!") :332
+                                                      // !preempt && rcu_preempt_depth() > 0, "Voluntary
+                                                      // context switch within RCU read-side critical
+                                                      // section!") :332
         }
         if t.nesting_get() > 0 && t.blocked_get() == 0 {
             // "Possibly blocking in an RCU read-side critical
@@ -2037,11 +2047,7 @@ impl Machine {
     /// env-dead. `flags`: the env irq-state payload (enabled at the
     /// op boundary → every `*_irqrestore` unlock leg is a plain
     /// env no-op).
-    fn preempt_deferred_qs_irqrestore<T: RcuBlockedTask>(
-        &mut self,
-        t: &mut T,
-        rdp: &mut RcuData,
-    ) {
+    fn preempt_deferred_qs_irqrestore<T: RcuBlockedTask>(&mut self, t: &mut T, rdp: &mut RcuData) {
         if rdp.defer_qs_pending == DEFER_QS_PENDING {
             Self::defer_qs_clear(rdp);
         }
@@ -2078,15 +2084,14 @@ impl Machine {
                 self.warn_once(WARN_SITE_DQSI_LEAF); // :535
             }
             let empty_norm = !self.preempt_blocked_readers_cgp();
-            if self.node.completedqs == self.node.gp_seq && (!empty_norm || self.node.qsmask != 0)
-            {
+            if self.node.completedqs == self.node.gp_seq && (!empty_norm || self.node.qsmask != 0) {
                 self.warn_once(WARN_SITE_DQSI_COMPLETED); // :537-538
             }
             let empty_exp = true; // sync_rcu_exp_done — env constant
             let np = self.preempt_next_node_entry(t); // :452-461
             self.blkd_list_del_init(t);
             t.blocked_node_set(None); // t->rcu_blocked_node = NULL :542
-            // trace_rcu_unlock_preempted_task — elided.
+                                      // trace_rcu_unlock_preempted_task — elided.
             if Some(t.entry_addr()) == self.node.gp_tasks {
                 self.node.gp_tasks = np; // WRITE_ONCE :545-546
             }
@@ -2096,10 +2101,10 @@ impl Machine {
             // The CONFIG_RCU_BOOST block (drop_boost_mutex,
             // boost_tasks) — compile-OUT.
             let empty_exp_now = true; // same env constant
-            // "If this was the last task on the current list, and
-            // if we aren't waiting on any CPUs, report the
-            // quiescent state." (the trace's !!gp_tasks operand
-            // reads the post-advance value — elided.)
+                                      // "If this was the last task on the current list, and
+                                      // if we aren't waiting on any CPUs, report the
+                                      // quiescent state." (the trace's !!gp_tasks operand
+                                      // reads the post-advance value — elided.)
             if !empty_norm && !self.preempt_blocked_readers_cgp() {
                 self.report_unblock_qs_rnp();
             }
@@ -2130,9 +2135,9 @@ impl Machine {
             return; // unlock, "Still need more quiescent states!"
         }
         self.node.completedqs = self.node.gp_seq; // :2455
-        // rnp_p == NULL → rcu_report_qs_rsp(flags) (tree.c:2456-
-        // 2463): the FROZEN report_rnp runs for real from the
-        // unblock path — the spans-gp scenario's gp_flags |= FQS.
+                                                  // rnp_p == NULL → rcu_report_qs_rsp(flags) (tree.c:2456-
+                                                  // 2463): the FROZEN report_rnp runs for real from the
+                                                  // unblock path — the spans-gp scenario's gp_flags |= FQS.
         self.report_qs_rsp();
     }
 
@@ -2234,7 +2239,9 @@ impl Machine {
             // chain (the dequeue invariant) — a valid RcuHead.
             let f = unsafe { (*rhp).func.take() };
             if let Some(f) = f {
-                f(rhp);
+                // SAFETY: enqueue pairs the callback with this head.
+                // It is detached and never touched again after invocation.
+                unsafe { f(rhp) };
             }
             // :2658-2682 the stop legs. The in_serving_softirq
             // branch is LIVE (the R op): the quantum stop is
@@ -2556,14 +2563,12 @@ impl Machine {
             }
         } else if Self::preempt_need_deferred_qs(current) {
             self.preempt_deferred_qs(current, rdp); // Report deferred QS.
-            return;
         } else if current.nesting_get() == 0 {
             // !WARN_ON_ONCE(rcu_preempt_depth()) — a negative
             // nesting (the task corpus's P1 unbalanced-decrement
             // state, tree_plugin.h:851) fires the warn and skips
             // the QS report.
             self.rcu_qs(rdp); // Report immediate QS.
-            return;
         } else {
             self.warn_once(WARN_SITE_FLAVOR_DEPTH);
         }
@@ -2634,70 +2639,78 @@ impl Default for Machine {
 /// for the corpus-xa grammar and its own consumers).
 pub const RCU_MODEL_CPUS: usize = 4;
 
-struct RcuCell(core::cell::UnsafeCell<[RcuData; RCU_MODEL_CPUS]>);
-/// SAFETY: the single-threaded host/oracle model — all access is
-/// sequential under the (modelled) rnp-lock discipline, the C
-/// harness's g_rcu_data + g_rcu_cpus[] globals' same discipline.
-/// Never aliased simultaneously (each access site is sequential).
-unsafe impl Sync for RcuCell {}
+use crate::slot::{Guard, Slot};
+use core::ops::{Deref, DerefMut};
 
-struct GpCell(core::cell::UnsafeCell<Machine>);
-/// SAFETY: as RcuCell (the C harness's global rcu_state model).
-unsafe impl Sync for GpCell {}
+// SAFETY: the CPU bank lives at its final static address. The raw tails
+// point inside this bank or to heads whose owners satisfy call_rcu's
+// lifetime contract. All CPUs share a single exclusive borrow, including
+// the this-CPU projection. No link is followed during guard transfer.
+static G_RCU_DATA: Slot<[RcuData; RCU_MODEL_CPUS]> =
+    unsafe { Slot::linked([const { RcuData::zeroed() }; RCU_MODEL_CPUS]) };
+static G_GP_STATE: Slot<Machine> = Slot::new(Machine::new());
 
-/// The per-cpu rcu_data globals (the C harness's g_rcu_data (cpu 0,
-/// active) + g_rcu_cpus[NUM_CPUS]). ADDRESS-STABLE (a static): the
-/// M-B.32 blkd_tasks head self-links are captured at boot-time
-/// `init` IN PLACE on this storage (the cblist self-aliasing-tails
-/// precedent — the no-move-after-init contract of the [`RcuNode`]
-/// docs).
-static G_RCU_DATA: RcuCell = RcuCell(core::cell::UnsafeCell::new([
-    RcuData::zeroed(),
-    RcuData::zeroed(),
-    RcuData::zeroed(),
-    RcuData::zeroed(),
-]));
-
-/// The `rcu_state` grace-period machine global (the kernel/rcu/tree.c
-/// singleton + — since M-B.32 — the root node's live blkd_tasks
-/// head, whose self-link is re-established by every
-/// [`Machine::reset_scenario`] run in place here).
-static G_GP_STATE: GpCell = GpCell(core::cell::UnsafeCell::new(Machine::new()));
-
-/// The this_cpu_read(rcu_data) global (the tree.h per-cpu rcu_data —
-/// the oracle harness's g_rcu_data model). The acting cpu 0 slot
-/// (the same object as `rcu_data_cpus()[0]` — one canonical
-/// storage, mirroring the C harness's cpu-0-always-active
-/// discipline).
-///
-/// # Safety
-///
-/// Single-threaded access discipline (see RcuCell).
-pub fn rcu_data_this_cpu() -> &'static mut RcuData {
-    unsafe { &mut (*G_RCU_DATA.0.get())[0] }
+pub struct ThisCpu(Guard<[RcuData; RCU_MODEL_CPUS]>);
+impl Deref for ThisCpu {
+    type Target = RcuData;
+    fn deref(&self) -> &RcuData {
+        &self.0[0]
+    }
+}
+impl DerefMut for ThisCpu {
+    fn deref_mut(&mut self) -> &mut RcuData {
+        &mut self.0[0]
+    }
+}
+pub fn rcu_data_this_cpu() -> ThisCpu {
+    ThisCpu(rcu_data_cpus())
+}
+pub fn rcu_data_cpus() -> Guard<[RcuData; RCU_MODEL_CPUS]> {
+    G_RCU_DATA.borrow()
+}
+pub fn gp_state() -> Guard<Machine> {
+    G_GP_STATE.borrow()
 }
 
-/// The per-cpu rcu_data array (the C harness's g_rcu_cpus[] — the
-/// canonical storage the multi-cpu machine verbs (gp_fqs's scan,
-/// the Q/S/c witnesses) address as one slice).
-///
-/// # Safety
-///
-/// Single-threaded access discipline (see RcuCell).
-pub fn rcu_data_cpus() -> &'static mut [RcuData; RCU_MODEL_CPUS] {
-    unsafe { &mut *G_RCU_DATA.0.get() }
-}
+impl Machine {
+    /// Initialize the BSP before reaching the first GP kthread step.
+    /// Keep callbacks already enqueued by a cache's early initialization.
+    pub fn boot_bsp(&mut self, rdp: &mut RcuData) {
+        if self.state.ncpus == 0 {
+            self.boot_gp(1);
+            self.node.blkd_tasks.init();
+            rdp.mynode_is_root = true;
+            rdp.beenonline = true;
+            rdp.grpmask = 1;
+            rdp.cpu_no_qs_norm = true;
+            rdp.iw_gp_seq = rdp.gp_seq.wrapping_sub(1);
+            rdp.blimit = crate::DEFAULT_RCU_BLIMIT;
+            if !rdp.cblist.is_enabled() {
+                rdp.cblist.init();
+            }
+        }
+    }
 
-/// The grace-period machine global (the `rcu_state` model) — the
-/// singleton the PRODUCTION entries without a machine parameter
-/// reach (the pinned `rcu_read_unlock_special` and its deferred-QS
-/// family read rcu_state/rcu_data as globals; reader.rs composes
-/// them here exactly like the C), as distinct from the harness
-/// machines the M-B.26-convention parameter-passing callers own.
-///
-/// # Safety
-///
-/// Single-threaded access discipline (see RcuCell).
-pub fn gp_state() -> &'static mut Machine {
-    unsafe { &mut *G_GP_STATE.0.get() }
+    /// Poll for a complete normal GP. A request made during a GP needs
+    /// the next boundary too. Remote CPUs must report their own QS.
+    pub fn poll_normal(&mut self, rdp: &mut RcuData, target: u64) -> bool {
+        while ULONG_CMP_LT(self.state.gp_seq, target) {
+            if self.start_this_gp(rdp, target) {
+                self.kthread_wake();
+            }
+            if !self.gp_in_progress() && !self.gp_init(rdp) {
+                return false;
+            }
+            let mut flags = self.state.gp_flags;
+            if !self.gp_fqs_check_wake(&mut flags)
+                || self.node.qsmask != 0
+                || self.preempt_blocked_readers_cgp()
+            {
+                return false;
+            }
+            self.gp_cleanup(rdp);
+        }
+        fence(Ordering::SeqCst);
+        true
+    }
 }

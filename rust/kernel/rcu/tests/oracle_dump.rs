@@ -38,7 +38,7 @@ const NUM_CPUS: usize = 4; // the harness geometry (design §1)
 // The callback-identity model (the C dump's fnid column): same-binary
 // function identity via address casts — the whole point of the check.
 #[allow(clippy::fn_to_numeric_cast_any)]
-fn fnid(f: Option<fn(*mut RcuHead)>) -> usize {
+fn fnid(f: Option<unsafe fn(*mut RcuHead)>) -> usize {
     f.map(|g| g as usize).unwrap_or(0)
 }
 
@@ -61,6 +61,11 @@ fn log_invoke(h: *mut RcuHead, fnid: usize) {
     // borrow of the Vec spans the push.
     unsafe { (*IV.0.get()).push((h, fnid)) };
 }
+
+// Compare the exact stored pointers. Reifying the same function
+// again can yield a different address (including under Miri).
+static CB_A: unsafe fn(*mut RcuHead) = cb_a;
+static CB_B: unsafe fn(*mut RcuHead) = cb_b;
 
 fn cb_a(h: *mut RcuHead) {
     log_invoke(h, 0);
@@ -96,11 +101,11 @@ impl Pool {
         }
     }
     fn ptr(&mut self, id: usize) -> *mut RcuHead {
-        Box::as_ptr(&self.0[id]) as *mut RcuHead
+        Box::as_mut_ptr(&mut self.0[id])
     }
     /// The slot `k+1` whose address a tail slot could hold.
     fn next_slot(&self, k: usize) -> *mut *mut RcuHead {
-        &raw const self.0[k].next as *mut *mut RcuHead
+        Box::as_ptr(&self.0[k]).cast_mut().cast() // repr(C), next at offset 0
     }
 }
 
@@ -211,12 +216,12 @@ impl Runner {
 
     fn bounds(&self, pool: &Pool, s: &SegCbList) -> [i64; 4] {
         let mut found = [-1i64; 4];
-        for (f, t) in found.iter_mut().zip(s.tails.iter()) {
-            if ptr::eq(*t, &raw const s.head) {
+        for (f, t) in found.iter_mut().zip(s.tails().iter()) {
+            if ptr::eq(*t, s.head_slot()) {
                 *f = 0;
             }
         }
-        let mut p = s.head;
+        let mut p = s.head();
         let mut k = 0;
         while !p.is_null() {
             // The pool id = address match (Box storage).
@@ -226,7 +231,7 @@ impl Runner {
                 .position(|b| ptr::eq(Box::as_ptr(b), p))
                 .expect("foreign head in the chain");
             let slot = pool.next_slot(id);
-            for (f, t) in found.iter_mut().zip(s.tails.iter()) {
+            for (f, t) in found.iter_mut().zip(s.tails().iter()) {
                 if *f < 0 && ptr::eq(*t, slot) {
                     *f = (id + 1) as i64;
                 }
@@ -262,7 +267,7 @@ impl Runner {
             self.warn_count(),
         ));
         self.out.push('K');
-        let mut p = s.head;
+        let mut p = s.head();
         if p.is_null() {
             self.out.push_str(" -");
         } else {
@@ -273,9 +278,9 @@ impl Runner {
                     .position(|bb| ptr::eq(Box::as_ptr(bb), p))
                     .expect("foreign head in the chain");
                 let f = unsafe { (*p).func };
-                let fnid = if fnid(f) == fnid(Some(cb_a)) {
+                let fnid = if fnid(f) == fnid(Some(CB_A)) {
                     0
-                } else if fnid(f) == fnid(Some(cb_b)) {
+                } else if fnid(f) == fnid(Some(CB_B)) {
                     1
                 } else {
                     2
@@ -380,7 +385,7 @@ impl Runner {
             }
             "E" | "I" => {
                 let irqs = op == "I";
-                let f = if a & 1 == 1 { cb_b } else { cb_a };
+                let f = if a & 1 == 1 { CB_B } else { CB_A };
                 unsafe {
                     call_rcu(
                         &mut self.rdp[0],
@@ -452,8 +457,14 @@ impl Runner {
             "M" => {
                 let mut t = SegCbList::zeroed();
                 t.init();
-                t.merge(&mut self.rdp[0].cblist);
-                self.rdp[0].cblist.merge(&mut t);
+                // SAFETY: initialized stationary lists, heads owned by the live pool.
+                unsafe {
+                    t.merge(&mut self.rdp[0].cblist);
+                }
+                // SAFETY: initialized stationary lists, heads owned by the live pool.
+                unsafe {
+                    self.rdp[0].cblist.merge(&mut t);
+                }
             }
             "G" => {
                 ret = self.gp.gp_init(&mut self.rdp[0]) as i64;
@@ -486,7 +497,7 @@ impl Runner {
                 // g_task_pool[0]) is inert here — M-B.32's flavor
                 // hook reads only its (zero) nesting.
                 self.gp
-                    .rcu_sched_clock_irq(&mut self.rdp[cpu], user, task::task_mut(0));
+                    .rcu_sched_clock_irq(&mut self.rdp[cpu], user, &mut *task::task_mut(0));
             }
             "D" => {
                 let cpu = a as usize;
@@ -500,7 +511,7 @@ impl Runner {
                 // rdp — the canonical copy (no activation switch,
                 // as G/F/C).
                 self.gp.si_pending = false;
-                self.gp.rcu_core(&mut self.rdp[0], task::task_mut(0));
+                self.gp.rcu_core(&mut self.rdp[0], &mut *task::task_mut(0));
             }
             "Q" => {
                 let cpu = a as usize;

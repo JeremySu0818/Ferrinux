@@ -1,0 +1,47 @@
+   Compiling rcu v0.0.0 (/home/jeremy/ferrinux/rust/kernel/rcu)
+   Compiling task v0.0.0 (/home/jeremy/ferrinux/rust/kernel/task)
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.10s
+     Running tests/blocked.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/task/4247a08c100a9c4f/out/blocked-4247a08c100a9c4f)
+
+running 1 test
+test linked_neighbors_and_remote_qs ... error: Undefined Behavior: attempting a read access using <144061> at alloc42594[0x0], but that tag does not exist in the borrow stack for this location
+--> kernel/rcu/src/lib.rs:655:12
+ |
+ = note: this error occurs as part of an access at alloc42594[0x0..0x8]
+ |
+ = help: this indicates a potential bug in the program: it performed an invalid operation, but the Stacked Borrows rules it violated are still experimental
+ = help: see https://github.com/rust-lang/unsafe-code-guidelines/blob/master/wip/stacked-borrows.md for further information
+help: <144061> was created by a SharedReadWrite retag at offsets [0x0..0x8]
+--> kernel/rcu/src/lib.rs:754:28
+help: <144061> was later invalidated at offsets [0x0..0x420] by a Unique retag
+--> kernel/rcu/src/slot.rs:36:55
+ = note: this is on thread `linked_neighbor`
+ = note: stack backtrace:
+         0: rcu::SegCbList::restempty
+             at kernel/rcu/src/lib.rs:655:13: 655:40
+         1: rcu::SegCbList::pend_cbs
+             at kernel/rcu/src/lib.rs:783:31: 783:60
+         2: rcu::gp::Machine::accelerate_cbs
+             at kernel/rcu/src/gp.rs:1061:13: 1061:34
+         3: rcu::gp::Machine::note_gp_changes_core
+             at kernel/rcu/src/gp.rs:1121:19: 1121:43
+         4: rcu::gp::Machine::gp_init
+             at kernel/rcu/src/gp.rs:1372:25: 1372:55
+         5: rcu::gp::Machine::poll_normal
+             at kernel/rcu/src/gp.rs:2678:43: 2678:60
+         6: task::poll_grace_period
+             at kernel/task/src/lib.rs:313:9: 313:40
+         7: linked_neighbors_and_remote_qs
+             at kernel/task/tests/blocked.rs:31:14: 31:50
+         8: linked_neighbors_and_remote_qs::{closure#0}
+             at kernel/task/tests/blocked.rs:5:36: 5:36
+
+note: some details are omitted, run with `MIRIFLAGS=-Zmiri-backtrace=full` for a verbose backtrace
+
+error: aborting due to 1 previous error
+
+error: test failed, to rerun pass `-p task --test blocked`
+
+Caused by:
+  process didn't exit successfully: `/home/jeremy/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo-miri runner /home/jeremy/ferrinux/rust/target/miri/x86_64-unknown-linux-gnu/debug/build/task/4247a08c100a9c4f/out/blocked-4247a08c100a9c4f` (exit status: 1)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.

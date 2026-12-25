@@ -42,7 +42,7 @@ use rcu::*;
 const NUM_CPUS: usize = gp::RCU_MODEL_CPUS; // the C harness geometry
 
 #[allow(clippy::fn_to_numeric_cast_any)]
-fn fnid(f: Option<fn(*mut RcuHead)>) -> usize {
+fn fnid(f: Option<unsafe fn(*mut RcuHead)>) -> usize {
     f.map(|g| g as usize).unwrap_or(0)
 }
 
@@ -61,6 +61,11 @@ fn log_invoke(h: *mut RcuHead, fnid: usize) {
     // borrow of the Vec spans the push.
     unsafe { (*IV.0.get()).push((h, fnid)) };
 }
+
+// Compare the exact stored pointers. Reifying the same function
+// again can yield a different address (including under Miri).
+static CB_A: unsafe fn(*mut RcuHead) = cb_a;
+static CB_B: unsafe fn(*mut RcuHead) = cb_b;
 
 fn cb_a(h: *mut RcuHead) {
     log_invoke(h, 0);
@@ -96,12 +101,12 @@ impl Pool {
         }
     }
     fn ptr(&mut self, id: usize) -> *mut RcuHead {
-        Box::as_ptr(&self.0[id]) as *mut RcuHead
+        Box::as_mut_ptr(&mut self.0[id])
     }
     fn id_of(&self, p: *mut RcuHead) -> usize {
         self.0
             .iter()
-            .position(|b| core::ptr::eq(core::ptr::from_ref(Box::as_ref(b)), p))
+            .position(|b| core::ptr::eq(Box::as_ptr(b), p))
             .expect("foreign head in the chain")
     }
 }
@@ -183,7 +188,6 @@ impl Runner {
                 self.ct[i],
             ));
         }
-        let m = gp::gp_state();
         let r0 = &gp::rcu_data_cpus()[0];
         self.out.push_str(&format!(
             " {} {} {} {} {} {} {} {}\n",
@@ -206,16 +210,16 @@ impl Runner {
     /// dump_cblist_chain's mirror).
     fn dump_cblist_chain(&mut self, pool: &Pool) {
         self.out.push('K');
-        let mut p = gp::rcu_data_this_cpu().cblist.head;
+        let mut p = gp::rcu_data_this_cpu().cblist.head();
         if p.is_null() {
             self.out.push_str(" -");
         } else {
             while !p.is_null() {
                 let id = pool.id_of(p);
                 let f = unsafe { (*p).func };
-                let fnid = if fnid(f) == fnid(Some(cb_a)) {
+                let fnid = if fnid(f) == fnid(Some(CB_A)) {
                     0
-                } else if fnid(f) == fnid(Some(cb_b)) {
+                } else if fnid(f) == fnid(Some(CB_B)) {
                     1
                 } else {
                     2
@@ -283,7 +287,10 @@ impl Runner {
     }
 
     fn check_cpu(&self, cpu: i64, op: &str) -> usize {
-        assert!(cpu >= 0 && (cpu as usize) < NUM_CPUS, "{op} cpu out of range");
+        assert!(
+            cpu >= 0 && (cpu as usize) < NUM_CPUS,
+            "{op} cpu out of range"
+        );
         cpu as usize
     }
 
@@ -309,7 +316,7 @@ impl Runner {
                 // current; here the contract parameter IS the
                 // target, the same operation).
                 let id = self.check_task(a, "d");
-                reader::rcu_preempt_depth_set(task::task_mut(id), bb as i32);
+                reader::rcu_preempt_depth_set(&mut *task::task_mut(id), bb as i32);
             }
             "p" => {
                 let id = self.check_task(a, "p");
@@ -327,7 +334,7 @@ impl Runner {
                 let save = task::cur_id();
                 task::set_current(id);
                 let rdp = &mut gp::rcu_data_cpus()[cpu];
-                gp::gp_state().note_context_switch(task::task_mut(id), rdp, bb != 0);
+                gp::gp_state().note_context_switch(&mut *task::task_mut(id), rdp, bb != 0);
                 task::set_current(save);
             }
             // ---- machine verbs (the tests/oracle_dump.rs models
@@ -335,20 +342,20 @@ impl Runner {
             // rcu-reader-block.md §2) ----
             "W" => gp::rcu_data_this_cpu().qlen_last_fqs_check = a,
             "E" => {
-                let f = if a & 1 == 1 { cb_b } else { cb_a };
+                let f = if a & 1 == 1 { CB_B } else { CB_A };
                 unsafe {
                     call_rcu(
-                        gp::rcu_data_this_cpu(),
+                        &mut gp::rcu_data_this_cpu(),
                         pool.ptr(a as usize),
                         Some(f),
                         false,
                         self.ct[0] & gp::CT_RCU_WATCHING != 0,
-                        gp::gp_state(),
+                        &mut gp::gp_state(),
                     );
                 }
             }
             "G" => {
-                if gp::gp_state().gp_init(gp::rcu_data_this_cpu()) {
+                if gp::gp_state().gp_init(&mut gp::rcu_data_this_cpu()) {
                     self.first_fqs = true; /* fqs_loop entry */
                 }
             }
@@ -357,9 +364,8 @@ impl Runner {
                 // The tick + core quiescence leg (design §4): the
                 // frozen rcu_qs + rcu_check_quiescent_state pair on
                 // the OP'S cpu.
-                let cpus = gp::rcu_data_cpus();
+                let mut cpus = gp::rcu_data_cpus();
                 gp::gp_state().rcu_qs(&mut cpus[cpu]);
-                let cpus = gp::rcu_data_cpus();
                 gp::gp_state().check_quiescent_state(&mut cpus[cpu]);
             }
             "C" => {
@@ -367,12 +373,14 @@ impl Runner {
                 // branch, active cpu 0) — with the LIVE blocked-
                 // readers clause (prediction P7: GP1 stays gated).
                 let mut gfp = gp::gp_state().state.gp_flags;
-                let go = gp::gp_state().gp_in_progress()
-                    && gp::gp_state().gp_fqs_check_wake(&mut gfp)
-                    && gp::gp_state().node.qsmask == 0
-                    && !gp::gp_state().preempt_blocked_readers_cgp();
+                let machine = gp::gp_state();
+                let go = machine.gp_in_progress()
+                    && machine.gp_fqs_check_wake(&mut gfp)
+                    && machine.node.qsmask == 0
+                    && !machine.preempt_blocked_readers_cgp();
+                drop(machine);
                 if go {
-                    gp::gp_state().gp_cleanup(gp::rcu_data_this_cpu());
+                    gp::gp_state().gp_cleanup(&mut gp::rcu_data_this_cpu());
                 }
             }
             "F" => {
@@ -382,7 +390,7 @@ impl Runner {
                 // `boost` seam retired — M-B.32).
                 assert!(gp::gp_state().gp_in_progress(), "F without a GP");
                 gp::gp_state().state.gp_state = gp::RCU_GP_DOING_FQS;
-                gp::gp_state().gp_fqs(self.first_fqs, gp::rcu_data_cpus(), &self.ct);
+                gp::gp_state().gp_fqs(self.first_fqs, &mut *gp::rcu_data_cpus(), &self.ct);
                 self.first_fqs = false;
             }
             "S" => {
@@ -391,8 +399,8 @@ impl Runner {
                 // task participates via the LIVE flavor hook).
                 let cpu = self.check_cpu(a, "S");
                 let user = bb != 0;
-                let cpus = gp::rcu_data_cpus();
-                gp::gp_state().rcu_sched_clock_irq(&mut cpus[cpu], user, task::current());
+                let mut cpus = gp::rcu_data_cpus();
+                gp::gp_state().rcu_sched_clock_irq(&mut cpus[cpu], user, &mut *task::current());
             }
             "R" => {
                 // ONE RCU_SOFTIRQ dispatch + service on cpu 0
@@ -401,7 +409,7 @@ impl Runner {
                 // rdp — the live PREEMPT_COUNT deferred-QS leg over
                 // the current task included (M-B.32).
                 gp::gp_state().si_pending = false;
-                gp::gp_state().rcu_core(gp::rcu_data_this_cpu(), task::current());
+                gp::gp_state().rcu_core(&mut gp::rcu_data_this_cpu(), &mut *task::current());
             }
             other => panic!("corpus-task: unknown op {other}"),
         }
@@ -417,7 +425,8 @@ impl Runner {
     /// check (the frozen !RCU_BOOST stub is the live body) and the
     /// rcu::reader panic sentinel (the special family is live).
     fn assert_seams_quiet(&self) {
-        let s = &gp::gp_state().seams;
+        let machine = gp::gp_state();
+        let s = &machine.seams;
         assert_eq!(s.poll_new, 0, "start_poll_synchronize_rcu fired");
         assert_eq!(s.kthread, 0, "invoke_rcu_core_kthread fired");
         assert_eq!(s.dqs, 0, "the set_need_resched_current legs fired");
@@ -427,7 +436,7 @@ impl Runner {
         assert_eq!(s.resched, 0, "resched_cpu fired");
         assert_eq!(s.irq_work, 0, "irq_work_queue_on fired");
         assert_eq!(
-            gp::gp_state().state.gp_wake_seq, 0,
+            machine.state.gp_wake_seq, 0,
             "gp_wake_seq moved (no kthread exists to wake)"
         );
     }

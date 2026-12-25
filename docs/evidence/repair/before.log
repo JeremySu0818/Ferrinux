@@ -1,0 +1,134 @@
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.63s
+     Running tests/defer_tests.rs (target/debug/deps/defer_tests-61e8a471fd580e82)
+
+running 21 tests
+test defer_free_overflow_fails_loud ... ok
+test defer_free_queues_irq_work_only_on_first_add ... ok
+test deferred_work_is_per_cpu ... ok
+test kfree_rcu_sheaf_bootstrap_barn_get ... ok
+test kfree_rcu_sheaf_declines_without_sheaves ... ok
+test kfree_rcu_sheaf_trylock_decline_fails ... ok
+test kfree_nolock_cache_mismatch_fails_loud ... ok
+test kfree_nolock_null_and_unknown_are_noops ... ok
+test kfree_nolock_defers_under_lock_contention ... ok
+test kfree_nolock_fast_path_pushes_to_main ... ok
+test sheaf_queue_overflow_fails_loud ... ok
+test rcu_sheaves_drain_order_is_llist_newest_first ... ok
+test rejected_full_sheaf_keeps_prior_entries_and_unlocks ... FAILED
+test kfree_rcu_sheaf_detach_irqs_defer_arm ... ok
+test objects_drain_order_is_llist_newest_first ... ok
+test rcu_sheaves_and_objects_share_the_irq_work ... ok
+test kfree_rcu_sheaf_bootstrap_empty_spare_takeover ... ok
+test kfree_rcu_sheaf_detach_direct_callrcu_arm ... ok
+test requeue_after_delivery ... ok
+test rejected_object_retains_remaining_work_on_target_cpu ... FAILED
+test sheaves_leg_retention_on_rcu_overflow ... ok
+
+failures:
+
+---- rejected_full_sheaf_keeps_prior_entries_and_unlocks stdout ----
+
+thread 'rejected_full_sheaf_keeps_prior_entries_and_unlocks' (2699381) panicked at mm/slub/tests/defer_tests.rs:645:9:
+assertion `left == right` failed
+  left: 4294967295
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- rejected_object_retains_remaining_work_on_target_cpu stdout ----
+
+thread 'rejected_object_retains_remaining_work_on_target_cpu' (2699382) panicked at mm/slub/tests/defer_tests.rs:672:5:
+assertion `left == right` failed
+  left: 1
+ right: 0
+
+
+failures:
+    rejected_full_sheaf_keeps_prior_entries_and_unlocks
+    rejected_object_retains_remaining_work_on_target_cpu
+
+test result: FAILED. 19 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test defer_tests`
+     Running tests/flush_tests.rs (target/debug/deps/flush_tests-1d68b4442d5e371c)
+
+running 15 tests
+test deferred_work_barrier_runs_possible_cpus ... ok
+test flush_all_cpus_locked_drains_online_skips_unused_and_dead ... ok
+test flush_all_rcu_sheaves_barriers_first_and_dispatches_all ... ok
+test pcs_flush_all_capacity_zero_is_noop ... ok
+test flush_rcu_sheaves_on_cache_is_unconditional_and_keeps_skip ... ok
+test has_pcs_used_reads_every_slot ... ok
+test pcs_flush_all_cpu_dead_flush ... ok
+test pcs_flush_all_failed_spare_flush_restores_slots ... ok
+test pcs_flush_all_detaches_and_flushes ... ok
+test shrink_flush_overflow_retains_and_retries ... FAILED
+test slub_cpu_setup_noop_single_node ... ok
+test slab_mem_going_offline_sweeps_every_cache_and_returns_zero ... ok
+test slub_cpu_dead_out_of_range_cpu_flushes_nothing ... ok
+test slub_cpu_dead_before_registration_fails_loud ... ok
+test slub_cpu_dead_drains_every_cache_newest_first ... ok
+
+failures:
+
+---- shrink_flush_overflow_retains_and_retries stdout ----
+
+thread 'shrink_flush_overflow_retains_and_retries' (2699396) panicked at mm/slub/tests/flush_tests.rs:435:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    shrink_flush_overflow_retains_and_retries
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test flush_tests`
+     Running tests/rcu_tests.rs (target/debug/deps/rcu_tests-616ff4aa8ee68c92)
+
+running 13 tests
+test current_cpu_flush_locks_and_restores_its_own_slot ... ok
+test rcu_queue_overflow_fails_loud ... ok
+test flush_rcu_free_overflow_retains_slot ... ok
+test barrier_leaves_nested_slab_for_next_gp ... FAILED
+test rcu_sheaf_flush_rcu_free_deferred ... ok
+test rcu_slab_deferred_until_grace_period ... ok
+test rcu_defer_stamps_the_awaited_grace_period ... ok
+test sync_rcu_nested_slab_free_waits_next_gp ... ok
+test rcu_slab_non_typesafe_frees_immediately ... ok
+test sync_rcu_callback_failure_preserves_pending_fifo ... FAILED
+test flush_rcu_free_overflow_retry_defers_and_frees_once ... ok
+test rcu_burst_dispatches_blimit_quanta ... ok
+test nested_slab_callbacks_progress_at_capacity ... ok
+
+failures:
+
+---- barrier_leaves_nested_slab_for_next_gp stdout ----
+
+thread 'barrier_leaves_nested_slab_for_next_gp' (2699403) panicked at mm/slub/tests/rcu_tests.rs:533:5:
+assertion `left == right` failed
+  left: 2
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- sync_rcu_callback_failure_preserves_pending_fifo stdout ----
+
+thread 'sync_rcu_callback_failure_preserves_pending_fifo' (2699414) panicked at mm/slub/tests/rcu_tests.rs:588:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+
+failures:
+    barrier_leaves_nested_slab_for_next_gp
+    sync_rcu_callback_failure_preserves_pending_fifo
+
+test result: FAILED. 11 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slub --test rcu_tests`
+error: 3 targets failed:
+    `-p slub --test defer_tests`
+    `-p slub --test flush_tests`
+    `-p slub --test rcu_tests`

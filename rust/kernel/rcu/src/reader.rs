@@ -58,8 +58,7 @@ pub trait RcuTaskState {
 /// READ-modify-WRITE increment (no preempt_count leg in this pin —
 /// PREEMPT_RCU tracks nesting in the task field alone).
 fn rcu_preempt_read_enter(t: &mut impl RcuTaskState) {
-    let n = t.nesting_get();
-    t.nesting_set(n + 1);
+    t.nesting_set(t.nesting_get().wrapping_add(1));
 }
 
 /// `rcu_preempt_read_exit` (tree_plugin.h:394-400): the
@@ -67,7 +66,7 @@ fn rcu_preempt_read_enter(t: &mut impl RcuTaskState) {
 /// (the older upstream INT_MIN-generation shape is NOT in this
 /// pin; docs/design/task-rcu-state.md §1 shape trap).
 fn rcu_preempt_read_exit(t: &mut impl RcuTaskState) -> i32 {
-    let ret = t.nesting_get() - 1;
+    let ret = t.nesting_get().wrapping_sub(1);
     t.nesting_set(ret);
     ret
 }
@@ -126,5 +125,5 @@ pub fn rcu_read_unlock(t: &mut impl crate::gp::RcuBlockedTask) {
 /// carries the frozen legs (the env-inert if-branch documented
 /// there).
 fn rcu_read_unlock_special(t: &mut impl crate::gp::RcuBlockedTask) {
-    crate::gp::gp_state().read_unlock_special(t, crate::gp::rcu_data_this_cpu())
+    crate::gp::gp_state().read_unlock_special(t, &mut crate::gp::rcu_data_this_cpu())
 }

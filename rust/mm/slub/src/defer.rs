@@ -22,8 +22,7 @@
 //! (6550-6552) enqueues each sheaf into the RCU callback queue
 //! exactly as the direct arm does. All THREE queues share the ONE
 //! `irq_work`: `llist_add` queues it on its queue's WAS-EMPTY
-//! return only — the model's `irq_work_pending` is the single pin
-//! flag.
+//! return only — both queues share the same PENDING and BUSY bits.
 //!
 //! `deferred_percpu_work` is a `DEFINE_PER_CPU` instance
 //! (slub.c:4123-4127): the model keeps one [`DeferredWork`] per
@@ -60,7 +59,7 @@ pub const DEFER_QUEUE_CAP: usize = 64;
 
 /// The BSP-model `deferred_percpu_work` (slub.c:4113-4127) for ONE
 /// cpu — `SlubState::deferred` carries one per possible cpu.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct DeferredWork {
     /// `dpw->objects` pending, most recently deferred at the end
     /// (drain pops from the end: `llist_add` prepend order).
@@ -73,7 +72,7 @@ pub struct DeferredWork {
     /// The ONE `irq_work` of this instance — queued by the FIRST
     /// `llist_add` of ANY queue (shared flag, slub.c:6536/6580/
     /// 6296).
-    irq_work_pending: bool,
+    work: irq_work::IrqWork,
 }
 
 impl DeferredWork {
@@ -83,7 +82,7 @@ impl DeferredWork {
             len: 0,
             sheaves: [None; DEFER_QUEUE_CAP],
             slen: 0,
-            irq_work_pending: false,
+            work: irq_work::IrqWork::new(),
         }
     }
 
@@ -100,7 +99,7 @@ impl DeferredWork {
 
     /// Whether the `irq_work` is queued (a drain is owed).
     pub fn irq_work_queued(&self) -> bool {
-        self.irq_work_pending
+        self.work.pending()
     }
 
     /// `llist_add(head + s->offset, &dpw->objects)` (slub.c:6565):
@@ -115,7 +114,7 @@ impl DeferredWork {
         self.queue[self.len] = Some((cache_id, object));
         self.len += 1;
         if was_empty {
-            self.irq_work_pending = true;
+            self.work.claim();
         }
         Ok(was_empty)
     }
@@ -132,7 +131,7 @@ impl DeferredWork {
         self.sheaves[self.slen] = Some((cache_id, sheaf_id));
         self.slen += 1;
         if was_empty {
-            self.irq_work_pending = true;
+            self.work.claim();
         }
         Ok(was_empty)
     }
@@ -153,15 +152,6 @@ impl DeferredWork {
             out[n - self.len - 1] = self.queue[self.len].take();
         }
         (out, n)
-    }
-
-    /// Take-and-clear the queued flag (the delivery gate — the
-    /// harness `M` handler's `if (work->pending) { work->pending =
-    /// false; fn(work); }` shape).
-    fn take_pending(&mut self) -> bool {
-        let p = self.irq_work_pending;
-        self.irq_work_pending = false;
-        p
     }
 
     /// Peek the most recently deferred sheaf (the `llist_del_all`
@@ -242,49 +232,73 @@ pub fn defer_rcu_sheaf(
 pub fn run_deferred_work(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
-    zonelist: &[usize],
+    _zonelist: &[usize],
 ) -> Result<(usize, usize), SlabError> {
     let cpu = state.current_cpu;
-    if !state.deferred[cpu].take_pending() {
+    if !state.deferred[cpu].work.begin() {
         return Ok((0, 0));
     }
+    let irq = core::mem::replace(&mut state.cpus[cpu].interrupts_enabled, false);
+    let result = deferred_percpu_work_fn(state, model);
+    let work = &mut state.deferred[cpu].work;
+    if result.is_err() {
+        work.claim();
+    }
+    work.finish();
+    state.cpus[cpu].interrupts_enabled = irq;
+    result
+}
+
+fn deferred_percpu_work_fn(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+) -> Result<(usize, usize), SlabError> {
+    let cpu = state.current_cpu;
     let (drained, n) = state.deferred[cpu].del_all();
-    let _ = zonelist;
-    let mut count = 0usize;
-    for entry in drained.iter().take(n).flatten() {
-        let (cache_id, object) = *entry;
-        let base_pfn = virt_to_slab(model, object)?;
-        let s = cache_snapshot(state, cache_id)?;
-        let obj_idx = object_index(base_pfn, s.size, object)?;
-        // `set_freepointer(s, x, NULL)`: the llist link must not
-        // survive into the freelist (upstream: avoid false
-        // "Freepointer corruption" detection).
-        crate::slabmem::set_freepointer(model, base_pfn, s.size, s.offset, obj_idx, -1)?;
-        let mut chain = [0u32; crate::slab::MAX_OBJS_PER_SLAB];
-        chain[0] = obj_idx;
-        __slab_free(
-            state,
-            model,
-            DetachedFreelist {
-                cache_id,
-                base_pfn,
-                chain,
-                chain_len: 1,
-            },
-        )?;
-        count += 1;
+    for (index, entry) in drained[..n].iter().enumerate() {
+        let result = (|| {
+            let entry = entry.as_ref().expect("dense deferred list");
+            let (cache_id, object) = *entry;
+            let base_pfn = virt_to_slab(model, object)?;
+            let s = cache_snapshot(state, cache_id)?;
+            let obj_idx = object_index(base_pfn, s.size, object)?;
+            // `set_freepointer(s, x, NULL)`: the llist link must not
+            // survive into the freelist (upstream: avoid false
+            // "Freepointer corruption" detection).
+            crate::slabmem::set_freepointer(model, base_pfn, s.size, s.offset, obj_idx, -1)?;
+            let mut chain = [0u32; crate::slab::MAX_OBJS_PER_SLAB];
+            chain[0] = obj_idx;
+            __slab_free(
+                state,
+                model,
+                DetachedFreelist {
+                    cache_id,
+                    base_pfn,
+                    chain,
+                    chain_len: 1,
+                },
+            )
+        })();
+        if let Err(err) = result {
+            // __slab_free rejects RCU saturation before publishing
+            // the freelist. Retain this object and the older suffix
+            // in original stack order, leaving completed frees alone.
+            let work = &mut state.deferred[cpu];
+            for entry in drained[index..n].iter().rev() {
+                work.queue[work.len] = *entry;
+                work.len += 1;
+            }
+            return Err(err);
+        }
     }
     // The `rcu_sheaves` leg (slub.c:6550-6552): newest first.
     let mut sheaf_count = 0usize;
     while let Some((cache_id, sheaf_id)) = state.deferred[cpu].last_sheaf() {
-        if let Err(e) = state.rcu.call_rcu(RcuKind::Sheaf(sheaf_id, cache_id)) {
-            state.deferred[cpu].irq_work_pending = true;
-            return Err(e);
-        }
+        state.rcu.call_rcu(RcuKind::Sheaf(sheaf_id, cache_id))?;
         state.deferred[cpu].pop_sheaf();
         sheaf_count += 1;
     }
-    Ok((count, sheaf_count))
+    Ok((n, sheaf_count))
 }
 
 /// `kfree_nolock(object)` (slub.c:6903-6960): the NMI/IRQ-safe

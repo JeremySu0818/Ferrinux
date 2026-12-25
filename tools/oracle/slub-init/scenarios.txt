@@ -91,6 +91,15 @@
 #                       sheaf-identity switch precedent). Lowercase
 #                       ops follow the M-B.38 letter audit: every
 #                       uppercase letter is consumed.
+#   M-B.38 BUDDY FIXTURE: free_frozen now runs the pin's
+#   __free_one_page merge loop (PageBuddy order table +
+#   find_buddy_page_pfn + __del_page_from_free_list +
+#   buddy_merge_likely) and the alloc side __rmqueue_smallest (the
+#   ascending scan + expand, halves list_add). The pure-FIFO queue
+#   could never coalesce; the flush_all drain's multi-slab discard is
+#   the first corpus shape that frees an aligned adjacent pair (the
+#   legacy corpora never enter the merge legs — regression-proven
+#   byte-identical). The Q witness then counts the COALESCED areas.
 #
 # The ic6 seed layout (the c.4 chronological allocation order): 9 o0
 # blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010 (the mirror's

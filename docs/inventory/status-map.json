@@ -190,6 +190,7 @@
         "rust/mm/mmap/"
       ],
       "evidence": [
+        "docs/evidence/repair/",
         "docs/evidence/vma-boundaries/",
         "docs/evidence/cache-shrink/",
         "docs/evidence/reclaim/",
@@ -219,11 +220,14 @@
       "impl_paths": [
         "rust/kernel/locking/spinlock/",
         "rust/kernel/rcu/",
+        "rust/kernel/task/",
+        "rust/kernel/irq_work/",
         "tools/oracle/spinlock/",
         "rust/kernel/time/clocksource/",
         "tools/tests/check_rcu_window.py"
       ],
       "evidence": [
+        "docs/evidence/repair/",
         "docs/evidence/mb17b2d-qspinlock-oracle-20261217/",
         "docs/evidence/mb21c-rcu-oracle-20261217/",
         "docs/evidence/mb24-boot-mid-window-20261218/"
@@ -248,6 +252,7 @@
         "tools/oracle/xarray/"
       ],
       "evidence": [
+        "docs/evidence/repair/",
         "docs/evidence/review-8ccb9f7/",
         "docs/evidence/mb21d-xarray-oracle-20261218/",
         "docs/evidence/mb18f4-vbq-loop-20261218/"

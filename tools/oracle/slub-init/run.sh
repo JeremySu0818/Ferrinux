@@ -82,7 +82,7 @@ echo "== compile (frozen fragments + harness) =="
 gcc -std=gnu11 -O2 -Wall -Wno-format -Wno-unused-variable \
     -Wno-unused-but-set-variable -Wno-unused-function -I "$OUT" \
     -c "$HERE/oracle_main.c" -o "$OUT/oracle_main.o"
-gcc "$OUT/oracle_main.o" -o "$OUT/oracle" -Wl,--gc-sections
+bash "$HERE/../slub-init/link.sh" "$OUT" "$REF"
 
 echo "== run oracle =="
 "$OUT/oracle" "$HERE/scenarios.txt" "$OUT/oracle-dump.txt"

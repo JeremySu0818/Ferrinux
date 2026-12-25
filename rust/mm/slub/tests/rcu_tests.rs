@@ -3,93 +3,20 @@
 //! present until `synchronize_rcu` runs a grace period, then
 //! the upstream callbacks fire in FIFO order.
 
-use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
-};
-use memblock::RegionList;
-use slub::cache::{KmemCache, SLAB_TYPESAFE_BY_RCU};
+mod rcu_fixture;
+use buddy::{MIGRATE_UNMOVABLE, ZONE_DMA};
+use rcu_fixture::*;
+use slub::cache::SLAB_TYPESAFE_BY_RCU;
 use slub::geometry::KmemCacheOrderObjects;
-use slub::gfp;
 use slub::rcu::{flush_rcu_free, free_slab_deferred, synchronize_rcu, RcuKind};
 use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
 use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use slub::slabmem;
 
-type Model = BuddyObjModel<'static>;
-const ZONE_BASE: u64 = 0x3000_0000_0000;
-const PMD_ALIGN: u64 = 2 << 20;
-
-/// The page byte window (M-B.22): the slab bytes ARE the buddy page
-/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
-/// window is leaked zeroed host RAM over the fixture span (the
-/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
-/// can seed or allocate lands inside it; a miss fail-louds as
-/// `SlabError::BackingOutOfRange`.
-fn page_window() -> buddy::PageData<'static> {
-    buddy::PageData::new(0, Box::leak(vec![0u8; 16 << 20].into_boxed_slice()))
-}
-
-fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
-    let max_pfn = memory
-        .iter()
-        .map(|r| (r.base + r.size) >> 12)
-        .max()
-        .unwrap_or(0);
-    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
-    let need = NR_SECTION_ROOTS * 8
-        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
-        + (nsec as usize) * 64
-        + 65536;
-    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
-    let raw = backing.as_mut_ptr() as u64;
-    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
-    std::mem::forget(backing);
-    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
-    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
-    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
-    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
-        cursor = (cursor + align - 1) & !(align - 1);
-        let a = cursor;
-        cursor += size;
-        a
-    };
-    let mut table = SectionTable::new(roots, memmaps);
-    table
-        .memblocks_present(memory, &mut alloc)
-        .expect("memblocks_present");
-    table.sparse_init(memory, &mut alloc).expect("sparse_init");
-    table
-}
-
-fn seeded_model() -> Model {
-    let mut memory = RegionList::new();
-    memory.add(0, 256 << 20).unwrap();
-    let spans = zone_spans(&memory, 0x10000);
-    let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
-    m.memmap_init(&memory, 0x10000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
-        .unwrap();
-    m
-}
-
-fn test_cache(flags: u32) -> KmemCache {
-    let mut c = KmemCache::new_zero();
-    c.name = "rcu";
-    c.object_size = 64;
-    c.size = 64;
-    c.offset = 32;
-    c.flags = flags;
-    c.allocflags = gfp::GFP_COMP;
-    c.oo = KmemCacheOrderObjects { x: 64 };
-    c.min = c.oo;
-    c
-}
-
 #[test]
 fn rcu_slab_deferred_until_grace_period() {
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 800)
         .unwrap();
@@ -134,7 +61,8 @@ fn rcu_burst_dispatches_blimit_quanta() {
     // DONE callbacks per pass; the quantum excess stays queued for
     // the next advance. A single dispatch freeing all 11 is the
     // retired full-drain model.
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     model
         .oracle_seed_buddy_block(ZONE_DMA, 4, MIGRATE_UNMOVABLE as usize, 800)
         .unwrap();
@@ -203,7 +131,8 @@ fn rcu_defer_stamps_the_awaited_grace_period() {
     // WAITS FOR (__call_rcu_common's rcu_seq_snap: a deferral while
     // no GP is open kicks completed+1), not the completed
     // generation at enqueue time.
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     model
         .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_UNMOVABLE as usize, 800)
         .unwrap();
@@ -256,7 +185,8 @@ fn rcu_defer_stamps_the_awaited_grace_period() {
 
 #[test]
 fn rcu_slab_non_typesafe_frees_immediately() {
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 801)
         .unwrap();
@@ -280,7 +210,8 @@ fn rcu_slab_non_typesafe_frees_immediately() {
 
 #[test]
 fn rcu_sheaf_flush_rcu_free_deferred() {
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     seed_blocks(&mut model, 802, 1);
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
@@ -401,7 +332,8 @@ fn slot_sheaf_with_object(
 /// ownership, not clear the `pcs->rcu_free` slot).
 #[test]
 fn flush_rcu_free_overflow_retains_slot() {
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
     let fill = state.registry.insert(test_cache(0)).unwrap();
@@ -424,7 +356,8 @@ fn flush_rcu_free_overflow_retains_slot() {
 /// sheaf is flushed and freed exactly once.
 #[test]
 fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
     let fill = state.registry.insert(test_cache(0)).unwrap();
@@ -478,7 +411,17 @@ fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
 /// entry waits for the NEXT grace period and then completes.
 #[test]
 fn sync_rcu_nested_slab_free_waits_next_gp() {
-    let mut model = seeded_model();
+    nested_slab(false);
+}
+
+#[test]
+fn barrier_leaves_nested_slab_for_next_gp() {
+    nested_slab(true);
+}
+
+fn nested_slab(barrier: bool) {
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     seed_blocks(&mut model, 805, 1);
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
@@ -516,7 +459,11 @@ fn sync_rcu_nested_slab_free_waits_next_gp() {
 
     // GP1: the sheaf callback frees the sheaf; the object flush
     // empties the slab, whose deferred free nests into the queue.
-    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    if barrier {
+        slub::rcu::rcu_barrier(&mut state, &mut model, &zonelist).unwrap();
+    } else {
+        synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    }
     assert_eq!(state.rcu.completed_gp, 1);
     assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed in GP1");
     assert_eq!(state.rcu.pending_len(), 1, "the nested slab free waits");
@@ -543,7 +490,8 @@ fn sync_rcu_nested_slab_free_waits_next_gp() {
 /// dropped; the failure stays loud on the next attempt).
 #[test]
 fn sync_rcu_callback_failure_preserves_pending_fifo() {
-    let mut model = seeded_model();
+    let mut storage = Storage::default();
+    let mut model = storage.seeded_model(0x10000);
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
     let id = state.registry.insert(test_cache(0)).unwrap();
@@ -553,6 +501,8 @@ fn sync_rcu_callback_failure_preserves_pending_fifo() {
     state.sheaf_pool.get_mut(bad).unwrap().objects[0] = ZONE_BASE + 900 * 4096;
     state.sheaf_pool.get_mut(bad).unwrap().size = 1;
     let good = state.sheaf_pool.alloc(id, 4).unwrap();
+    let first = state.sheaf_pool.alloc(id, 4).unwrap();
+    state.rcu.call_rcu(RcuKind::SheafNoBarn(first, id)).unwrap();
     state.rcu.call_rcu(RcuKind::SheafNoBarn(bad, id)).unwrap();
     state.rcu.call_rcu(RcuKind::SheafNoBarn(good, id)).unwrap();
 
@@ -570,6 +520,7 @@ fn sync_rcu_callback_failure_preserves_pending_fifo() {
         ],
         "the failed entry and the unrun remainder stay queued, FIFO"
     );
+    assert_eq!(state.rcu.n_cbs_invoked, 1);
     assert!(state.sheaf_pool.get(bad).is_ok());
     assert!(
         state.sheaf_pool.get(good).is_ok(),
@@ -632,7 +583,8 @@ fn nested_slab_callbacks_progress_at_capacity() {
         (32, 40, false),
         (31, 2, true),
     ] {
-        let mut m = seeded_model();
+        let mut storage = Storage::default();
+        let mut m = storage.seeded_model(0x10000);
         seed_blocks(&mut m, 805, count);
         let mut st = SlubState::new();
         let mut c = test_cache(SLAB_TYPESAFE_BY_RCU);
@@ -710,11 +662,7 @@ fn nested_slab_callbacks_progress_at_capacity() {
             .rev()
             .map(|&pfn| (RcuKind::Slab(pfn, id), stamp))
             .collect();
-        let q: Vec<_> = st
-            .rcu
-            .pending(&m)
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        let q: Vec<_> = st.rcu.pending(&m).collect::<Result<Vec<_>, _>>().unwrap();
         assert!(
             q.len() >= expected.len(),
             "the nested deferrals stayed queued"

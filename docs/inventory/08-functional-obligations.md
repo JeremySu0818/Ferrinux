@@ -4,6 +4,8 @@ Start with the [dependency register](dependency-tracking.md) and
 [current foundation gaps](foundations.md). For a subsystem locate
 its row below, then compare the cited source and Rust consumers. Register new
 dependencies there and link detailed findings here. Preserve historical records.
+Use descriptive filenames for additions. Digit-prefixed files in obligations/
+are the immutable archive through 2088.
 
 ## Earlier audit and outstanding work by subsystem
 
@@ -47,4 +49,5 @@ separately. A matching message alone never closes an obligation.
 - [fvt-console](obligations/1993-fvt-console.md) · 1993–2013
 - [f12-block-net](obligations/2014-f12-block-net.md) · 2014–2087
 - [cross-cutting](obligations/2088-cross-cutting.md) · 2088–2127
-- [irq-row-out-of-slice](obligations/2089-irq-row-out-of-slice.md) · new at M-B.37 (batched kvfree_call_rcu subsystem; real irq_work machinery; WARN_ONCE announcement)
+- [irq-row-out-of-slice](obligations/live-2089-irq-row-out-of-slice.md) · new at M-B.37 (batched kvfree_call_rcu subsystem; real irq_work machinery; WARN_ONCE announcement)
+- [flush-mem-offline-witness-gap](obligations/live-2090-flush-mem-offline-witness-gap.md) · paired sheafless partials now distinguish skipped shrink

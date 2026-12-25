@@ -1,11 +1,7 @@
 # M-B.38 — the flush row recheck (pcs_flush_all + kmem_cache_shrink + offline drain)
 
-Register row `flush` [recheck]: "pcs_flush_all, kmem_cache_shrink and
-memory offline. Verify all online CPUs drain before node shrink, and
-dead CPUs are handled separately." Inputs discard, irq, offline,
-workers ALL CLOSED (M-B.35, M-B.37, 8e21dfe, 8ccb9f7) — the M-B.37
-row just landed the barrier's data structure (`deferred_percpu_work`
-+ the scripted delivery) that this row's preamble consumes.
+Historical predictions for the first flush experiment. The [repair record](../evidence/repair/README.md)
+supersedes its barrier model, coverage limits and prerequisite status.
 
 ## 1. The pin's contract (d88db0af mm/slub.c, mm/slab_common.c)
 
@@ -269,3 +265,19 @@ skip-drop, promote-rev, barrier-last) + runner gates +
 debug==release==C + the row closure through --verify (the slub-init
 runner's ID gate widens for `flush` if the corpus lands there —
 the reclaim-corpus home needs no new runner).
+
+## 7. First run
+
+The first fixture failed during bootstrap because seed blocks followed init.
+Moving them before init exposed a second error. Four adjacent dfr460 pages
+coalesced in the Rust buddy. The old C FIFO only served exact orders and
+returned 8-object slabs where split or merged blocks allowed 17. The fixture
+now tracks buddy order, merge placement, splitting and all-order conservation
+for the single-zone, single-migratetype seeds.
+
+The 21-case comparison agreed. Mutations detected drain after shrink (P1),
+draining unused CPUs (P3), reversed promotion (P4) and delaying the deferred
+barrier (P5/P6, one callback instead of two). Two predictions failed.
+Including a drained dead CPU did nothing (P2). Skipping sheafless caches was
+invisible with one partial per cache (P7). See [2090](../inventory/obligations/live-2090-flush-mem-offline-witness-gap.md)
+for the subsequent distinguishing case.

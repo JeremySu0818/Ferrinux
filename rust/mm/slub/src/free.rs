@@ -311,126 +311,124 @@ pub fn __kfree_rcu_sheaf(
     object: u64,
     free_flags: u32,
 ) -> Result<bool, SlabError> {
-    // `bool allow_spin = free_flags_allow_spinning(free_flags)`
-    // (slub.h:43-46). The PREEMPT_RT VM_WARN leg is dead (RT off).
-    let allow_spin = free_flags_allow_spinning(free_flags);
-    // `if (!local_trylock(&s->cpu_sheaves->lock)) goto fail;`
+    let capacity = cache_snapshot(state, cache_id)?.sheaf_capacity;
     if !state.sheaf_trylock(cache_id) {
-        // `fail:` — `stat(s, FREE_RCU_SHEAF_FAIL)` [dead] + false.
         return Ok(false);
     }
     let cpu = state.current_cpu;
-    let capacity = cache_snapshot(state, cache_id)?.sheaf_capacity;
-    // `if (unlikely(!pcs->rcu_free))` — the bootstrap family.
-    if state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free == SHEAF_NONE {
-        let alloc_flags = to_alloc_flags(free_flags);
-        // `if (unlikely(!cache_has_sheaves(s)))` (the bootstrap/
-        // debug back off — the sheaf_capacity == 0 mirror):
-        // unlock + fail.
-        if capacity == 0 {
-            state.sheaf_unlock(cache_id)?;
-            return Ok(false);
-        }
-        // `if (pcs->spare && pcs->spare->size == 0)`: the
-        // empty-spare take-over → `do_free`.
-        let spare = state.cache_sheaves[cache_id as usize].percpu[cpu].spare;
-        if spare != SHEAF_NONE && state.sheaf_pool.get(spare)?.size == 0 {
-            state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = spare;
-            state.cache_sheaves[cache_id as usize].percpu[cpu].spare = SHEAF_NONE;
-        } else {
-            // `barn = get_barn(s); if (!barn)` (the NULL-until-
-            // bootstrap back off): unlock + fail.
-            if !state.barns[cache_id as usize].allocated {
-                state.sheaf_unlock(cache_id)?;
+    // Allocation may temporarily drop this lock. Track ownership even
+    // on a failed re-acquisition so cleanup never unlocks a winner.
+    let mut held = true;
+    let result = (|| {
+        let allow_spin = free_flags_allow_spinning(free_flags);
+        // `if (unlikely(!pcs->rcu_free))` — the bootstrap family.
+        if state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free == SHEAF_NONE {
+            let alloc_flags = to_alloc_flags(free_flags);
+            // `if (unlikely(!cache_has_sheaves(s)))` (the bootstrap/
+            // debug back off — the sheaf_capacity == 0 mirror):
+            // unlock + fail.
+            if capacity == 0 {
                 return Ok(false);
             }
-            // `empty = barn_get_empty_sheaf(barn, allow_spin)`.
-            match state.barns[cache_id as usize].get_empty_sheaf(allow_spin)? {
-                Some(empty) => {
-                    state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = empty;
+            // `if (pcs->spare && pcs->spare->size == 0)`: the
+            // empty-spare take-over → `do_free`.
+            let spare = state.cache_sheaves[cache_id as usize].percpu[cpu].spare;
+            if spare != SHEAF_NONE && state.sheaf_pool.get(spare)?.size == 0 {
+                state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = spare;
+                state.cache_sheaves[cache_id as usize].percpu[cpu].spare = SHEAF_NONE;
+            } else {
+                // `barn = get_barn(s); if (!barn)` (the NULL-until-
+                // bootstrap back off): unlock + fail.
+                if !state.barns[cache_id as usize].allocated {
+                    return Ok(false);
                 }
-                None => {
-                    // BARN_GET_FAIL: `local_unlock`, then
-                    // `alloc_empty_sheaf(s, __GFP_NOWARN,
-                    // alloc_flags)` UNLOCKED ("Don't wake up
-                    // kswapd, it will cause deadlock under
-                    // pi_lock").
-                    state.sheaf_unlock(cache_id)?;
-                    let empty = match alloc_empty_sheaf(
-                        state,
-                        model,
-                        zonelist,
-                        cache_id,
-                        gfp::GFP_NOWARN,
-                        alloc_flags,
-                    )? {
-                        Some(empty) => empty,
-                        // `if (!empty) goto fail` (unlocked).
-                        None => return Ok(false),
-                    };
-                    // Re-`local_trylock` (lock not held: the
-                    // decline just frees the allocated sheaf —
-                    // the pin's `__free_empty_sheaf(s, empty,
-                    // free_flags)` NOLOCK→kfree_nolock arm is
-                    // single-threaded dead here, design §5).
-                    if !state.sheaf_trylock(cache_id) {
-                        free_empty_sheaf(state, model, zonelist, empty)?;
-                        return Ok(false);
-                    }
-                    // Busy-race recheck: a winner filled the slot
-                    // while unlocked → free ours; else install.
-                    if state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free
-                        != SHEAF_NONE
-                    {
-                        free_empty_sheaf(state, model, zonelist, empty)?;
-                    } else {
+                // `empty = barn_get_empty_sheaf(barn, allow_spin)`.
+                match state.barns[cache_id as usize].get_empty_sheaf(allow_spin)? {
+                    Some(empty) => {
                         state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = empty;
+                    }
+                    None => {
+                        // BARN_GET_FAIL: `local_unlock`, then
+                        // `alloc_empty_sheaf(s, __GFP_NOWARN,
+                        // alloc_flags)` UNLOCKED ("Don't wake up
+                        // kswapd, it will cause deadlock under
+                        // pi_lock").
+                        state.sheaf_unlock(cache_id)?;
+                        held = false;
+                        let empty = match alloc_empty_sheaf(
+                            state,
+                            model,
+                            zonelist,
+                            cache_id,
+                            gfp::GFP_NOWARN,
+                            alloc_flags,
+                        )? {
+                            Some(empty) => empty,
+                            // `if (!empty) goto fail` (unlocked).
+                            None => return Ok(false),
+                        };
+                        // Re-`local_trylock` (lock not held: the
+                        // decline just frees the allocated sheaf —
+                        // the pin's `__free_empty_sheaf(s, empty,
+                        // free_flags)` NOLOCK→kfree_nolock arm is
+                        // single-threaded dead here, design §5).
+                        if !state.sheaf_trylock(cache_id) {
+                            free_empty_sheaf(state, model, zonelist, empty)?;
+                            return Ok(false);
+                        }
+                        held = true;
+                        // Busy-race recheck: a winner filled the slot
+                        // while unlocked → free ours; else install.
+                        if state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free != SHEAF_NONE
+                        {
+                            free_empty_sheaf(state, model, zonelist, empty)?;
+                        } else {
+                            state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = empty;
+                        }
                     }
                 }
             }
         }
-    }
-    // `do_free:` — the `kasan_slab_pre_free` (false) /
-    // `kasan_mark_rcu_free_pending` legs are dead config. The
-    // push: `rcu_sheaf->objects[rcu_sheaf->size++] = obj`. The
-    // pin's entry invariant ("we never reach this with size
-    // already at capacity") is the model's fail-loud audit.
-    let sheaf_id = state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free;
-    let size = state.sheaf_pool.get(sheaf_id)?.size;
-    if size >= capacity {
-        state.sheaf_unlock(cache_id)?;
-        return Err(SlabError::SheafPushOverflow(size));
-    }
-    {
+        // `do_free:` — the `kasan_slab_pre_free` (false) /
+        // `kasan_mark_rcu_free_pending` legs are dead config. The
+        // push: `rcu_sheaf->objects[rcu_sheaf->size++] = obj`. The
+        // pin's entry invariant ("we never reach this with size
+        // already at capacity") is the model's fail-loud audit.
+        let sheaf_id = state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free;
+        let size = state.sheaf_pool.get(sheaf_id)?.size;
+        if size >= capacity {
+            return Err(SlabError::SheafPushOverflow(size));
+        }
+        // Commit the final object only when the destination has room.
+        // Exclusive access keeps that reservation valid through publication.
+        let full = size + 1 == capacity;
+        let defer = !allow_spin && !state.cpus[cpu].interrupts_enabled;
+        if full {
+            if defer && state.deferred[cpu].sheaf_pending_len() >= crate::defer::DEFER_QUEUE_CAP {
+                return Err(SlabError::SheafDeferQueueOverflow);
+            }
+            if !defer && state.rcu.pending_len() >= crate::rcu::RCU_QUEUE_CAP {
+                return Err(SlabError::RcuQueueOverflow);
+            }
+        }
         let sheaf = state.sheaf_pool.get_mut(sheaf_id)?;
         sheaf.objects[size as usize] = object;
-        sheaf.size = size + 1;
-    }
-    // `if (likely(rcu_sheaf->size < s->sheaf_capacity)) rcu_sheaf =
-    // NULL; else { pcs->rcu_free = NULL; rcu_sheaf->node =
-    // numa_node_id(); }` (single node: node 0).
-    let mut detached = None;
-    if state.sheaf_pool.get(sheaf_id)?.size >= capacity {
-        state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = SHEAF_NONE;
-        state.sheaf_pool.get_mut(sheaf_id)?.node = 0;
-        detached = Some(sheaf_id);
-    }
-    // The flush BEFORE the unlock (the pin's comment: a racing
-    // `flush_all_rcu_sheaves()` must not miss the sheaf) — the
-    // `!allow_spin && irqs_disabled()` fork (slub.c:6293).
-    if let Some(sheaf_id) = detached {
-        if !allow_spin && !state.cpus[cpu].interrupts_enabled {
-            crate::defer::defer_rcu_sheaf(state, cache_id, sheaf_id)?;
-        } else {
-            // `call_rcu(&rcu_sheaf->rcu_head, rcu_free_sheaf)` —
-            // the BARN callback kind.
-            state.rcu.call_rcu(RcuKind::Sheaf(sheaf_id, cache_id))?;
+        sheaf.size += 1;
+        if full {
+            state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = SHEAF_NONE;
+            sheaf.node = 0;
+            if defer {
+                crate::defer::defer_rcu_sheaf(state, cache_id, sheaf_id)?;
+            } else {
+                state.rcu.call_rcu(RcuKind::Sheaf(sheaf_id, cache_id))?;
+            }
         }
+        Ok(true)
+    })();
+    if held {
+        state.sheaf_unlock(cache_id)?;
     }
-    state.sheaf_unlock(cache_id)?;
-    // `stat(s, FREE_RCU_SHEAF)` [SLUB_STATS off — dead]; `out:` +
-    // true.
-    Ok(true)
+    result
 }
 
 // ---------------------------------------------------------------------------

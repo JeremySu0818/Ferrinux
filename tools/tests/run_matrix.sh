@@ -25,7 +25,9 @@ REPO=/home/jeremy/ferrinux
 KERNEL="${2:-$REPO/dist/ferrinux-mb1-x86_64.bin}"
 OUT=/tmp/opencode/matrix-$LABEL
 MAX_ATTEMPTS=5
-mkdir -p "$OUT/logs" "$OUT/logs/attempts"
+mkdir -p /tmp/opencode || exit 1
+mkdir "$OUT" "$OUT/logs" "$OUT/logs/attempts" || exit 1
+BOOT_FAIL=0
 : > "$OUT/attempts.txt"
 PASS=0; FAIL=0
 declare -A GOLD=( [256]=m256 [512]=m512 [2048]=defconfig [4096]=m4096 )
@@ -33,13 +35,19 @@ declare -A GOLD=( [256]=m256 [512]=m512 [2048]=defconfig [4096]=m4096 )
 # boot_model <tag-name> <mem> <append> -> path of the reached-model
 # log in $OUT/logs, or empty if all attempts flaked.
 boot_model() {
-    local name="$1" mem="$2" append="$3" attempt log tries=0
+    local name="$1" mem="$2" append="$3" attempt log receipt rc tries=0
     for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
         tries=$attempt
+        receipt="$OUT/logs/attempts/$name.try$attempt.runner"
         sh "$REPO/tools/qemu/run_kernel.sh" --kernel "$KERNEL" \
            --tag "mxb-$LABEL-$name" --memory "$mem" --timeout 180 \
-           --append "$append" >/dev/null 2>&1
-        log=$(ls -t /home/jeremy/ferrinux-ref/qemu-logs/mxb-$LABEL-$name-*.log | head -1)
+           --append "$append" >"$receipt" 2>&1
+        rc=$?
+        log=$(sed -n 's/^\[run_kernel\] log: *//p' "$receipt")
+        if [ ! -f "$log" ]; then
+            echo "$name attempts=$tries final=missing-log rc=$rc" >> "$OUT/attempts.txt"
+            return 1
+        fi
         if grep -q "FERRINUX-PANIC-MODEL: tsc era pit-fail" "$log"; then
             cp "$log" "$OUT/logs/attempts/$name.try$attempt.log"
             continue
@@ -62,6 +70,11 @@ boot_model() {
             echo "$log"
             return 1
         fi
+        if [ "$rc" -ne 0 ]; then
+            echo "$name attempts=$tries final=runner-failed rc=$rc" >> "$OUT/attempts.txt"
+            echo "$log"
+            return 1
+        fi
         echo "$name attempts=$tries final=reached-model" >> "$OUT/attempts.txt"
         echo "$log"
         return 0
@@ -72,7 +85,7 @@ boot_model() {
 }
 
 for MEM in 256 512 2048 4096; do
-  LOG=$(boot_model "reg$MEM" "$MEM" "console=ttyS0 panic=-1")
+  LOG=$(boot_model "reg$MEM" "$MEM" "console=ttyS0 panic=-1") || BOOT_FAIL=1
   if [ -n "$LOG" ]; then cp "$LOG" "$OUT/logs/reg-$MEM.log"; fi
   python3 "$REPO/tools/tests/compare_boot.py" \
      --golden "$REPO/tests/golden/reference-${GOLD[$MEM]}-boot.log" \
@@ -80,7 +93,7 @@ for MEM in 256 512 2048 4096; do
   RC=$?
   if [ $RC -eq 0 ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "REG-CMP $MEM rc=$RC"; fi
 
-  LOG=$(boot_model "flag$MEM" "$MEM" "console=ttyS0 panic=-1 ferrinux.meminfo")
+  LOG=$(boot_model "flag$MEM" "$MEM" "console=ttyS0 panic=-1 ferrinux.meminfo") || BOOT_FAIL=1
   if [ -n "$LOG" ]; then cp "$LOG" "$OUT/logs/flag-$MEM.log"; fi
   for C in check_meminfo check_zonemap check_rcu_window check_cmdline_logbuf; do
     python3 "$REPO/tools/tests/$C.py" \
@@ -92,3 +105,4 @@ for MEM in 256 512 2048 4096; do
 done
 echo "MATRIX $LABEL pass=$PASS fail=$FAIL (of 20)"
 cat "$OUT/attempts.txt"
+[[ $BOOT_FAIL == 0 && $PASS == 20 && $FAIL == 0 ]]

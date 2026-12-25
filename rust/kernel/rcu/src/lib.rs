@@ -52,6 +52,7 @@ use core::sync::atomic::{fence, Ordering};
 
 pub mod gp;
 pub mod reader;
+pub mod slot;
 
 /// `RCU_DONE_TAIL` (include/linux/rcu_segcblist.h:62) — segment index
 /// 0 (callbacks whose grace period elapsed — ready to invoke; also the
@@ -103,7 +104,7 @@ pub struct RcuHead {
     /// `next` (types.h:255).
     pub next: *mut RcuHead,
     /// `func` (types.h:256).
-    pub func: Option<fn(*mut RcuHead)>,
+    pub func: Option<unsafe fn(*mut RcuHead)>,
 }
 
 /// `struct rcu_gp_seq` (include/linux/rcupdate.h:61-64):
@@ -122,10 +123,10 @@ pub struct RcuGpSeq {
 #[repr(C)]
 pub struct RcuCblist {
     /// `head` (:25).
-    pub head: *mut RcuHead,
+    head: *mut RcuHead,
     /// `tail` (:26) — points AT the NULL terminating slot
     /// (`&head` when empty, else a node's `&next`).
-    pub tail: *mut *mut RcuHead,
+    tail: *mut *mut RcuHead,
     /// `len` (:27).
     pub len: i64,
 }
@@ -138,10 +139,10 @@ pub struct RcuCblist {
 #[repr(C)]
 pub struct SegCbList {
     /// `head` (:184) — first callback of the DONE segment.
-    pub head: *mut RcuHead,
+    head: *mut RcuHead,
     /// `tails[RCU_CBLIST_NSEGS]` (:185) — tail slots (each points AT
     /// the pointer terminating its segment).
-    pub tails: [*mut *mut RcuHead; RCU_CBLIST_NSEGS],
+    tails: [*mut *mut RcuHead; RCU_CBLIST_NSEGS],
     /// `gp_seq[RCU_CBLIST_NSEGS]` (:186) — the GP state at which each
     /// segment becomes invocable (meaningful only for WAIT and
     /// NEXT_READY — :54-57).
@@ -369,12 +370,13 @@ impl RcuData {
 /// `rdp` is this CPU's RcuData (the `this_cpu_ptr(&rcu_data)` seam —
 /// injected; the per-cpu placement lands with the payload consumer);
 /// `head` a valid, exclusively-owned, 8-aligned head whose
-/// lifetime the caller guarantees until invocation (the baseline
-/// contract).
+/// lifetime the caller guarantees until invocation. Keep the queue
+/// stationary and satisfy the callback's requirements for this head
+/// through invocation, including if dispatched on another thread.
 pub unsafe fn call_rcu(
     rdp: &mut RcuData,
     head: *mut RcuHead,
-    func: Option<fn(*mut RcuHead)>,
+    func: Option<unsafe fn(*mut RcuHead)>,
     irqs_disabled: bool,
     watching: bool,
     gp: &mut gp::Machine,
@@ -484,6 +486,22 @@ impl GpPollState {
 }
 
 impl RcuCblist {
+    // Empty lists store &head for the C layout. A fresh exclusive
+    // borrow invalidates that pointer's provenance, even in place.
+    fn tail_slot(&mut self) -> *mut *mut RcuHead {
+        if self.head.is_null() {
+            &raw mut self.head
+        } else {
+            self.tail
+        }
+    }
+
+    pub const HEAD_OFFSET: usize = core::mem::offset_of!(Self, head);
+    pub const TAIL_OFFSET: usize = core::mem::offset_of!(Self, tail);
+    pub fn head(&self) -> *mut RcuHead {
+        self.head
+    }
+
     /// A zeroed list — the tails alias NOTHING until `init` (the C's
     /// `RCU_CBLIST_INITIALIZER(n)` (:30-33) references the variable
     /// itself: `init` is the placement-time mirror; same
@@ -512,7 +530,7 @@ impl RcuCblist {
     /// callback head (the C's caller contract).
     pub unsafe fn enqueue(&mut self, rhp: *mut RcuHead) {
         // :32 — *rclp->tail = rhp.
-        *self.tail = rhp;
+        *self.tail_slot() = rhp;
         // :33 — rclp->tail = &rhp->next.
         self.tail = &raw mut (*rhp).next;
         // :34 — WRITE_ONCE(rclp->len, rclp->len + 1).
@@ -575,6 +593,44 @@ impl RcuCblist {
 }
 
 impl SegCbList {
+    pub fn tails(&self) -> &[*mut *mut RcuHead; RCU_CBLIST_NSEGS] {
+        &self.tails
+    }
+    pub fn head_slot(&self) -> *const *mut RcuHead {
+        &raw const self.head
+    }
+
+    // Keep the ABI's &head sentinel for comparisons only. Derive the
+    // actual address from the current borrow. Other slots point into
+    // caller-owned heads, stable under enqueue's lifetime contract.
+    fn tail_slot(&mut self, seg: usize) -> *mut *mut RcuHead {
+        let t = self.tails[seg];
+        if self.head.is_null() || core::ptr::eq(t, self.head_slot()) {
+            &raw mut self.head
+        } else {
+            t
+        }
+    }
+
+    fn after(&self, seg: usize) -> *mut RcuHead {
+        // SAFETY: head is initialized, all non-sentinel links are
+        // published only by the unsafe list surgery operations.
+        unsafe {
+            let t = core::ptr::read_volatile(&raw const self.tails[seg]);
+            if self.head.is_null() || core::ptr::eq(t, self.head_slot()) {
+                core::ptr::read_volatile(self.head_slot())
+            } else {
+                core::ptr::read_volatile(t)
+            }
+        }
+    }
+
+    pub const HEAD_OFFSET: usize = core::mem::offset_of!(Self, head);
+    pub const TAIL_OFFSET: usize = core::mem::offset_of!(Self, tails);
+    pub fn head(&self) -> *mut RcuHead {
+        self.head
+    }
+
     /// A zeroed segcblist — the tails alias NOTHING until `init`
     /// (the C's `RCU_SEGCBLIST_INITIALIZER(n)` (include/linux/
     /// rcu_segcblist.h:195-202) references the variable itself; the
@@ -649,10 +705,7 @@ impl SegCbList {
     /// 104-107): `!READ_ONCE(*READ_ONCE(tails[seg]))` — everything
     /// from `seg` on is empty (seg itself may hold callbacks).
     pub fn restempty(&self, seg: usize) -> bool {
-        unsafe {
-            let t = core::ptr::read_volatile(&raw const self.tails[seg]);
-            core::ptr::read_volatile(t).is_null()
-        }
+        self.after(seg).is_null()
     }
 
     /// `rcu_segcblist_segempty` (kernel/rcu/rcu_segcblist.h:
@@ -772,6 +825,7 @@ impl SegCbList {
     #[allow(clippy::ptr_eq)]
     pub fn ready_cbs(&self) -> bool {
         self.is_enabled()
+            && !self.head.is_null()
             && &raw const self.head as *mut *mut RcuHead
                 != unsafe { core::ptr::read_volatile(&raw const self.tails[RCU_DONE_TAIL]) }
     }
@@ -796,7 +850,7 @@ impl SegCbList {
     /// enabled → `*tails[RCU_DONE_TAIL]`, else NULL.
     pub fn first_pend_cb(&self) -> *mut RcuHead {
         if self.is_enabled() {
-            unsafe { *self.tails[RCU_DONE_TAIL] }
+            self.after(RCU_DONE_TAIL)
         } else {
             core::ptr::null_mut()
         }
@@ -816,8 +870,13 @@ impl SegCbList {
     /// ], rhp)`; `WRITE_ONCE(tails[NEXT], &rhp->next)`.
     ///
     /// # Safety
-    /// The list is initialized; `rhp` a valid exclusively-owned head.
+    /// The list is initialized. Keep it in place and each enqueued
+    /// head live and exclusive until removed, including across splices.
+    /// Any stored callback must be valid for that head at dispatch.
     pub unsafe fn enqueue(&mut self, rhp: *mut RcuHead) {
+        if self.head.is_null() {
+            self.tails.fill(&raw mut self.head);
+        }
         // :333 — rcu_segcblist_inc_len.
         self.inc_len();
         // :334 — rcu_segcblist_inc_seglen(rsclp, RCU_NEXT_TAIL).
@@ -825,7 +884,7 @@ impl SegCbList {
         // :335 — rhp->next = NULL.
         (*rhp).next = core::ptr::null_mut();
         // :336 — WRITE_ONCE(*rsclp->tails[RCU_NEXT_TAIL], rhp).
-        core::ptr::write_volatile(*self.tails.get_unchecked(RCU_NEXT_TAIL), rhp);
+        core::ptr::write_volatile(self.tail_slot(RCU_NEXT_TAIL), rhp);
         // :337-338 — WRITE_ONCE(rsclp->tails[RCU_NEXT_TAIL],
         // &rhp->next).
         core::ptr::write_volatile(&raw mut self.tails[RCU_NEXT_TAIL], &raw mut (*rhp).next);
@@ -837,11 +896,14 @@ impl SegCbList {
     /// `*tails[i] = rhp`, re-point tails[i..=NEXT] = &rhp->next.
     ///
     /// # Safety
-    /// Initialized; `rhp` a valid exclusively-owned head.
+    /// Same lifetime and address requirements as [Self::enqueue].
     pub unsafe fn entrain(&mut self, rhp: *mut RcuHead) -> bool {
         // :356-357 — n_cbs == 0 → false.
         if self.n_cbs() == 0 {
             return false;
+        }
+        if self.head.is_null() {
+            self.tails.fill(&raw mut self.head);
         }
         // :358 — inc_len.
         self.inc_len();
@@ -861,7 +923,7 @@ impl SegCbList {
         // :364 — inc_seglen(i).
         self.inc_seglen(i);
         // :365 — WRITE_ONCE(*rsclp->tails[i], rhp).
-        core::ptr::write_volatile(*self.tails.get_unchecked(i), rhp);
+        core::ptr::write_volatile(self.tail_slot(i), rhp);
         // :366-367 — for (; i <= NEXT; i++) tails[i] = &rhp->next.
         while i <= RCU_NEXT_TAIL {
             core::ptr::write_volatile(&raw mut self.tails[i], &raw mut (*rhp).next);
@@ -889,17 +951,12 @@ impl SegCbList {
         // :382 — rclp->len = get_seglen(DONE).
         cb.len = self.get_seglen(RCU_DONE_TAIL);
         // :383 — *rclp->tail = rsclp->head.
-        *cb.tail = self.head;
+        *cb.tail_slot() = self.head;
+        let done_tail = self.tail_slot(RCU_DONE_TAIL);
         // :384 — WRITE_ONCE(rsclp->head, *rsclp->tails[DONE]).
-        core::ptr::write_volatile(
-            &raw mut self.head,
-            core::ptr::read_volatile(*self.tails.get_unchecked(RCU_DONE_TAIL)),
-        );
+        core::ptr::write_volatile(&raw mut self.head, self.after(RCU_DONE_TAIL));
         // :385 — WRITE_ONCE(*rsclp->tails[DONE], NULL).
-        core::ptr::write_volatile(
-            *self.tails.get_unchecked(RCU_DONE_TAIL),
-            core::ptr::null_mut(),
-        );
+        core::ptr::write_volatile(done_tail, core::ptr::null_mut());
         // :386 — rclp->tail = rsclp->tails[DONE].
         cb.tail = self.tails[RCU_DONE_TAIL];
         // :387-389 — the misordered-alias cleanup (NEXT down).
@@ -934,14 +991,11 @@ impl SegCbList {
         // :410 — rclp->len = 0.
         cb.len = 0;
         // :411 — *rclp->tail = *rsclp->tails[DONE].
-        *cb.tail = core::ptr::read_volatile(*self.tails.get_unchecked(RCU_DONE_TAIL));
+        *cb.tail_slot() = self.after(RCU_DONE_TAIL);
         // :412 — rclp->tail = rsclp->tails[NEXT].
         cb.tail = self.tails[RCU_NEXT_TAIL];
         // :413 — WRITE_ONCE(*rsclp->tails[DONE], NULL).
-        core::ptr::write_volatile(
-            *self.tails.get_unchecked(RCU_DONE_TAIL),
-            core::ptr::null_mut(),
-        );
+        core::ptr::write_volatile(self.tail_slot(RCU_DONE_TAIL), core::ptr::null_mut());
         // :414-419 — for WAIT..NEXT.
         for i in (RCU_DONE_TAIL + 1)..RCU_CBLIST_NSEGS {
             // :415 — rclp->len += get_seglen(i).
@@ -977,11 +1031,14 @@ impl SegCbList {
         if cb.head.is_null() {
             return;
         }
+        if self.head.is_null() {
+            self.tails.fill(&raw mut self.head);
+        }
         // :439 — add_seglen(DONE, rclp->len).
         self.add_seglen(RCU_DONE_TAIL, cb.len);
         // :440 — *rclp->tail = rsclp->head (splice behind the old
         // head).
-        *cb.tail = self.head;
+        *cb.tail_slot() = self.head;
         // :441 — WRITE_ONCE(rsclp->head, rclp->head).
         core::ptr::write_volatile(&raw mut self.head, cb.head);
         // :442-446 — the &head aliasing walk (the `else break`).
@@ -1008,10 +1065,13 @@ impl SegCbList {
         if cb.head.is_null() {
             return;
         }
+        if self.head.is_null() {
+            self.tails.fill(&raw mut self.head);
+        }
         // :462 — add_seglen(NEXT, rclp->len).
         self.add_seglen(RCU_NEXT_TAIL, cb.len);
         // :463 — WRITE_ONCE(*rsclp->tails[NEXT], rclp->head).
-        core::ptr::write_volatile(*self.tails.get_unchecked(RCU_NEXT_TAIL), cb.head);
+        core::ptr::write_volatile(self.tail_slot(RCU_NEXT_TAIL), cb.head);
         // :464 — WRITE_ONCE(rsclp->tails[NEXT], rclp->tail).
         core::ptr::write_volatile(&raw mut self.tails[RCU_NEXT_TAIL], cb.tail);
     }
@@ -1152,7 +1212,11 @@ impl SegCbList {
     /// rcu_barrier" note), insert them on the dst (counts THEN the
     /// lists), re-init the src. lockdep_assert_cpus_held elided (no
     /// lockdep yet — recorded).
-    pub fn merge(&mut self, src: &mut SegCbList) {
+    ///
+    /// # Safety
+    /// Both lists must be initialized in place. Keep the destination
+    /// fixed and transferred heads live and exclusive until removed.
+    pub unsafe fn merge(&mut self, src: &mut SegCbList) {
         let mut donecbs = RcuCblist::zeroed();
         donecbs.init();
         let mut pendcbs = RcuCblist::zeroed();

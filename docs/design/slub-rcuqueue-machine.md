@@ -1,5 +1,7 @@
 # M-B.33 — the slub RcuQueue binding over the real machine (G-4d(ii))
 
+Historical evidence. [Reopened checks and current limits](../evidence/repair/README.md).
+
 Active ID `grace`; the last remaining grace-row input (register:
 "Replace injected progress with real quiescence and test a reader
 spanning enqueue"; docs/design/rcu-grace-slice.md §7 G-4d). The

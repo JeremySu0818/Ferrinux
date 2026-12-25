@@ -6,9 +6,9 @@
 //! `kmem_cache_zalloc` is `kmem_cache_alloc` with
 //! `__GFP_ZERO` added (plus the slab-object zeroing).
 //! `__kmem_cache_shrink` = `flush_all(s)` +
-//! `__kmem_cache_do_shrink(s)`: the BSP `pcs_flush_all`
-//! stands in for the workqueue `flush_all_cpus_locked`
-//! driver (out of slice — no workqueue), then the barn
+//! `__kmem_cache_do_shrink(s)`: the online-CPU drain
+//! `flush_all_cpus_locked` (the workqueue FLATTENED —
+//! docs/design/flush-recheck.md §5), then the barn
 //! shrink and the partial-list rebuild. The shrink
 //! discards empty partial slabs and promotes the
 //! nearly-full ones (`free <= SHRINK_PROMOTE_MAX`) to
@@ -16,7 +16,7 @@
 
 use buddy::BuddyObjModel;
 
-use crate::flush::pcs_flush_all;
+use crate::flush::flush_all;
 use crate::gfp;
 use crate::sheaf::{
     cache_snapshot, free_empty_sheaf, kmem_cache_alloc, sheaf_flush_unused, slab_alloc_node,
@@ -266,18 +266,17 @@ pub fn __kmem_cache_do_shrink(
 
 /// `__kmem_cache_shrink(s)` (slub.c:8529-8533) +
 /// `kmem_cache_shrink` (slab_common.c:618): flush all
-/// per-CPU sheaves, then shrink. The flush uses the BSP
-/// `pcs_flush_all` (the workqueue driver is out of
-/// slice); a capacity-0 cache skips the flush gate.
+/// per-CPU sheaves, then shrink. The flush is the real
+/// `flush_all` → `flush_all_cpus_locked` online-CPU drain
+/// (the workqueue flattened); a capacity-0 cache skips
+/// every cpu through the `has_pcs_used` gate, so no
+/// separate capacity gate is needed here.
 pub fn kmem_cache_shrink(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
 ) -> Result<i32, SlabError> {
-    let s = cache_snapshot(state, cache_id)?;
-    if s.sheaf_capacity != 0 {
-        pcs_flush_all(state, model, zonelist, cache_id)?;
-    }
+    flush_all(state, model, zonelist, cache_id)?;
     __kmem_cache_do_shrink(state, model, zonelist, cache_id)
 }

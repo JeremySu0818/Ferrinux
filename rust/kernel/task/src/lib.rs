@@ -34,9 +34,10 @@
 #![no_std]
 #![allow(non_snake_case)]
 
-use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use list::ListHead;
 use rcu::reader;
+use rcu::slot::{Guard, Slot};
 
 /// The harness geometry (the C oracle's NUM_TASKS): the corpus
 /// `B <n>` boot takes 1..=NUM_TASKS.
@@ -209,7 +210,7 @@ impl rcu::gp::RcuBlockedTask for Task {
         // `&t->rcu_node_entry` (first field, so == `&entry.next`,
         // the `ListHead::init` self-link value; the pool is a
         // static array: stable addresses).
-        core::ptr::addr_of!(self.rcu_node_entry) as *const list::ListHead as u64
+        core::ptr::addr_of!(self.rcu_node_entry) as u64
     }
 
     fn entry_next(&self) -> u64 {
@@ -225,141 +226,103 @@ impl rcu::gp::RcuBlockedTask for Task {
         self.rcu_node_entry.prev = prev;
     }
 
-    fn by_entry_ref(addr: u64) -> &'static Self {
-        // The C's list_entry dereference over the task pool: scan
-        // for the slot whose entry sits at `addr`. Sequential
-        // transient borrows of the (UnsafeCell-guarded) slots —
-        // single-threaded discipline as `task_mut`.
-        for i in 0..NUM_TASKS {
-            let t = task_ref(i);
-            if t.entry_addr() == addr {
-                return t;
-            }
-        }
-        panic!("blkd_tasks link 0x{addr:x} resolves outside the task pool");
+    fn links(addr: u64) -> (u64, u64) {
+        let t = entry_task(addr);
+        (t.entry_next(), t.entry_prev())
     }
 
-    fn by_entry_mut(addr: u64) -> &'static mut Self {
-        for i in 0..NUM_TASKS {
-            let t = task_mut(i);
-            if t.entry_addr() == addr {
-                return t;
-            }
-        }
-        panic!("blkd_tasks link 0x{addr:x} resolves outside the task pool");
+    fn set_links(addr: u64, next: u64, prev: u64) {
+        entry_task(addr).entry_set(next, prev);
     }
 }
 
-/// The read-side pool view (`task_mut`'s twin for the contract's
-/// read-only resolution leg).
-///
-/// # Safety
-///
-/// As [`task_mut`].
-fn task_ref(id: usize) -> &'static Task {
-    assert!(id < NUM_TASKS, "task id out of range");
-    unsafe { &*G_TASK_POOL[id].0.get() }
+static G_TASK_POOL: [Slot<Task>; NUM_TASKS] = [const { Slot::new(Task::new()) }; NUM_TASKS];
+static G_CUR: AtomicUsize = AtomicUsize::new(0);
+static G_NR_TASKS: AtomicUsize = AtomicUsize::new(0);
+
+fn entry_task(addr: u64) -> Guard<Task> {
+    for slot in &G_TASK_POOL {
+        // SAFETY: the static Task is initialized and in bounds. Compute
+        // only the field address, never borrow the acting task in a scan.
+        let entry = unsafe { &raw const (*slot.as_ptr()).rcu_node_entry };
+        if entry as u64 == addr {
+            return slot.borrow();
+        }
+    }
+    panic!("blkd_tasks link 0x{addr:x} resolves outside the task pool");
 }
 
-struct TaskCell(UnsafeCell<Task>);
-/// SAFETY: single-threaded host model (the recorded
-/// rcu/xarray-crate global discipline — the corpus replays run
-/// sequentially; no concurrent access exists to race).
-unsafe impl Sync for TaskCell {}
-
-static G_TASK_POOL: [TaskCell; NUM_TASKS] = [
-    TaskCell(UnsafeCell::new(Task::new())),
-    TaskCell(UnsafeCell::new(Task::new())),
-    TaskCell(UnsafeCell::new(Task::new())),
-    TaskCell(UnsafeCell::new(Task::new())),
-];
-
-struct CountCell(UnsafeCell<usize>);
-/// SAFETY: as TaskCell.
-unsafe impl Sync for CountCell {}
-
-/// The acting index (the C's `g_cur_task` — slot 0 is the static
-/// initial current, exactly the old single-task model).
-static G_CUR: CountCell = CountCell(UnsafeCell::new(0));
-/// The boot size (the C's `g_nr_tasks`; 0 pre-boot).
-static G_NR_TASKS: CountCell = CountCell(UnsafeCell::new(0));
-
-/// The task slot (the C's `&g_task_pool[id]`).
-///
-/// # Safety
-///
-/// Single-threaded access discipline (TaskCell); callers must not
-/// hold overlapping `&mut` across calls (the corpus reads the
-/// roster only between ops).
-pub fn task_mut(id: usize) -> &'static mut Task {
-    assert!(id < NUM_TASKS, "task id out of range");
-    unsafe { &mut *G_TASK_POOL[id].0.get() }
+pub fn task_mut(id: usize) -> Guard<Task> {
+    G_TASK_POOL[id].borrow()
 }
-
-/// The acting task id (the C's `current - g_task_pool`).
 pub fn cur_id() -> usize {
-    unsafe { *G_CUR.0.get() }
+    G_CUR.load(Ordering::Acquire)
 }
-
-/// The boot size (`B <n>`; 0 pre-boot — the legacy grammars never
-/// boot and the roster is empty).
 pub fn nr_tasks() -> usize {
-    unsafe { *G_NR_TASKS.0.get() }
+    G_NR_TASKS.load(Ordering::Acquire)
 }
 
-/// The corpus-task boot (the C's `reset_scenario_task` task half:
-/// the pool cold state + INIT_LIST_HEAD + pid; the GP-machine half
-/// is the caller's `Machine` boot, same split as every other
-/// grammar's `B`). NOT per-`# scenario` marker — the boot IS the
-/// `B` op.
 pub fn boot_task_pool(n: usize) {
     assert!((1..=NUM_TASKS).contains(&n), "task count out of range");
-    for cell in G_TASK_POOL.iter() {
-        // SAFETY: single-threaded (TaskCell invariant); the
-        // write-only slot is not aliased here.
-        unsafe { *cell.0.get() = Task::new() };
+    for (i, cell) in G_TASK_POOL.iter().enumerate() {
+        let mut t = cell.borrow();
+        *t = Task::new();
+        if i < n {
+            t.rcu_node_entry.init();
+            t.pid = i as i32;
+        }
     }
-    for i in 0..n {
-        let t = task_mut(i);
-        t.rcu_node_entry.init(); // INIT_LIST_HEAD at the FINAL address
-        t.pid = i as i32;
-    }
-    // SAFETY: single-threaded.
-    unsafe {
-        *G_CUR.0.get() = 0;
-        *G_NR_TASKS.0.get() = n;
-    }
+    G_CUR.store(0, Ordering::Release);
+    G_NR_TASKS.store(n, Ordering::Release);
 }
 
-/// The context-switch model (the corpus `j <id>` op): the acting
-/// task := slot id (identity ONLY — no state moves; per-task
-/// fields stay per-task, the corpus P2 gate).
 pub fn set_current(id: usize) {
-    assert!(id < NUM_TASKS, "task id out of range");
-    // SAFETY: single-threaded.
-    unsafe { *G_CUR.0.get() = id };
+    assert!(id < nr_tasks().max(1), "task id out of range");
+    G_CUR.store(id, Ordering::Release);
 }
 
-/// `current` (the pin's per-task accessor expression).
-///
-/// # Safety
-///
-/// As [`task_mut`].
-pub fn current() -> &'static mut Task {
+pub fn current() -> Guard<Task> {
     task_mut(cur_id())
 }
 
-/// `rcu_read_lock()` (rcupdate.h:844-853's inline wrapper: its
-/// `__rcu_read_lock()` leg over `current` — the lock_map/lockdep
-/// legs are the recorded elided env (rcu_lock_map,
-/// RCU_LOCKDEP_WARN: observation-only diagnostics);
-/// `rcu::reader` carries the frozen tree_plugin.h function).
 pub fn rcu_read_lock() {
-    reader::rcu_read_lock(current());
+    reader::rcu_read_lock(&mut *current());
 }
 
-/// `rcu_read_unlock()` (rcupdate.h:875-884's inline wrapper — same
-/// elided-diagnostic legs; the frozen leg is `__rcu_read_unlock`).
 pub fn rcu_read_unlock() {
-    reader::rcu_read_unlock(current());
+    reader::rcu_read_unlock(&mut *current());
+}
+
+/// A normal GP wait in the serialized BSP execution model. Preemption
+/// transfers each live reader to blkd_tasks before the GP thread runs.
+/// Preserve the snapshot while blocked so retries cannot move the goal.
+/// No callback runs under these borrows.
+pub fn poll_grace_period(wait: &mut Option<u64>) -> bool {
+    // Independent host allocators can poll concurrently. Serialize only
+    // the GP thread step, never the wait for a reader to exit.
+    static DRIVER: Slot<()> = Slot::new(());
+    let _driver = loop {
+        if let Some(guard) = DRIVER.try_borrow() {
+            break guard;
+        }
+        core::hint::spin_loop();
+    };
+    let mut gp = rcu::gp::gp_state();
+    let mut cpu = rcu::gp::rcu_data_this_cpu();
+    gp.boot_bsp(&mut cpu);
+    let target = *wait.get_or_insert_with(|| rcu::rcu_seq_snap(gp.state.gp_seq));
+    for i in 0..nr_tasks().max(1) {
+        let mut t = task_mut(i);
+        if t.rcu_read_lock_nesting > 0 && t.rcu_blocked_node.is_none() {
+            if t.rcu_node_entry.next == 0 {
+                t.rcu_node_entry.init();
+            }
+            gp.note_context_switch(&mut *t, &mut cpu, true);
+        }
+    }
+    if !gp.poll_normal(&mut cpu, target) {
+        return false;
+    }
+    *wait = None;
+    true
 }

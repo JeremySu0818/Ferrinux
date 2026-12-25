@@ -8,6 +8,8 @@ run `git config --local core.hooksPath .githooks` on a fresh checkout.
 1. Use the [startup command](../../AGENTS.md) once. It selects the committed
    PROGRESS.md ranges. For additional IDs use its explicit form with ranges
    found by symbol. Read any missing output, live edits and raw evidence.
+   After interruption compare HEAD, index, worktree and receipts. Distinguish
+   the tested snapshot from later edits and the last verified commit.
    Git cannot detect compaction. Reload even at unchanged HEAD.
    The [implementation skill](ferrinux-impl/SKILL.md) and two core pages
    arrive with the excerpts. Before editing run the command below. Add

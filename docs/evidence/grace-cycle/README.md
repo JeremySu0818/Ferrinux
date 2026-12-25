@@ -1,5 +1,7 @@
 # The grace/reclaim/discard cycle closure (M-B.36)
 
+Historical evidence. [Reopened checks and current limits](../repair/README.md).
+
 All three register rows of the cycle carry landed rechecks
 (grace: M-B.26..M-B.33; reclaim: M-B.34; discard: M-B.35) and every
 edge direction has been exercised: grace's machine consumes the

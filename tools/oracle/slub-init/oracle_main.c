@@ -557,6 +557,7 @@ static inline void harness_clear_bit(int nr, unsigned long *addr)
 
 /* struct rcu_head (minimal — the slab union member; RCU is deferred,
  * the fragments do not exercise it in the init chain). */
+#define rcu_head callback_head
 struct rcu_head {
 	struct rcu_head *next;
 	void (*func)(struct rcu_head *);
@@ -1261,6 +1262,10 @@ static inline int gfp_migratetype(gfp_t flags)
 
 #define ORACLE_MAX_ORDER 12	/* the seeded/requested orders (the golden Order=0-3 + headroom) */
 #define ORACLE_MAX_PFN   (1u << 20)
+#define ORACLE_PAGE_MAX_ORDER 10 /* MAX_PAGE_ORDER (mmzone.h:31) — the merge
+				  * loop + buddy_merge_likely bound (the pin
+				  * constant; the queue array keeps headroom
+				  * above it, the merge never stores past it). */
 
 #define ORACLE_SEED_MAX 128	/* the max seeded blocks per queue */
 #define ORACLE_MAX_CACHES 64	/* the cache array cap (the buddy TEST_CAP
@@ -1275,6 +1280,24 @@ struct buddy_fifo {
 			    [MIGRATE_TYPES];
 };
 static struct buddy_fifo harness_buddy;
+
+/* M-B.38 (the flush row recheck) — the buddy fixture upgrade: the
+ * PageBuddy + buddy_order metadata (0 = not free, else order + 1).
+ * The queue-only fixture could never MERGE: a multi-page slab discard
+ * (the flush_all drain's first fully-empty adjacency) freed pages the
+ * mirror's page_alloc model coalesced per __free_one_page
+ * (page_alloc.c:953-1041) while the queue kept them split — the first
+ * divergence of the row that legitimately discards adjacent slabs.
+ * The single-mt single-zone fixture records the free state here so
+ * free_frozen runs the pin's merge loop (find_buddy_page_pfn +
+ * page_is_buddy + __del_page_from_free_list + buddy_merge_likely) and
+ * the alloc side runs __rmqueue_smallest (the ascending scan +
+ * expand, :1921-1944/:1734-1760). The queue keeps the pin's list
+ * geometry: the push end is the list head (list_add), the tail
+ * (list_add_tail) is the seed end, pops serve the head. The existing
+ * corpora never free an aligned both-free pair, so the upgrade is
+ * byte-invisible there (regression-proven). */
+static unsigned char harness_buddy_order[ORACLE_MAX_PFN];
 
 /* the seeded-block accumulator (the conservation-3 check — Σ seeded
  * pages == Σ slab blocks + Σ remaining). */
@@ -1301,6 +1324,11 @@ static void harness_buddy_seed(enum zone_type zone, unsigned int order,
 	q->pfns[(q->head + q->count) % ORACLE_SEED_MAX] = pfn;
 	q->count++;
 	harness_seeded_blocks += (1UL << order);
+	if (harness_buddy_order[pfn] != 0) {
+		fprintf(stderr, "FATAL: seed double-mark pfn %lu\n", pfn);
+		abort();
+	}
+	harness_buddy_order[pfn] = (unsigned char)(order + 1);
 }
 
 /* the FIFO pop — the list-head (chronological) serve. Returns the pfn
@@ -1317,6 +1345,12 @@ static unsigned long harness_buddy_pop(enum zone_type zone,
 	pfn = q->pfns[q->head];
 	q->head = (q->head + 1) % ORACLE_SEED_MAX;
 	q->count--;
+	if (harness_buddy_order[pfn] != order + 1) {
+		fprintf(stderr, "FATAL: pop unlinked pfn %lu order %u\n",
+			pfn, order);
+		abort();
+	}
+	harness_buddy_order[pfn] = 0;
 	return pfn;
 }
 
@@ -1396,12 +1430,18 @@ static struct slab *harness_slab_for_pfn(unsigned long pfn,
 	return s;
 }
 
+/* the page allocator's __rmqueue_smallest counterpart (the ascending
+ * order scan + expand — defined below with the merge leg). */
+static unsigned long harness_buddy_rmqueue(enum zone_type zone,
+					   unsigned int order,
+					   enum migratetype mt);
+
 /* the buddy alloc entry points (alloc_slab_page's three branches). */
 static struct page *harness_alloc_frozen(gfp_t flags, int node,
 					 unsigned int order)
 {
-	unsigned long pfn = harness_buddy_pop(gfp_zone(flags), order,
-					      gfp_migratetype(flags));
+	unsigned long pfn = harness_buddy_rmqueue(gfp_zone(flags), order,
+						  gfp_migratetype(flags));
 	struct page *page;
 	if (pfn == (unsigned long)-1)
 		return NULL;
@@ -1492,6 +1532,165 @@ static void harness_buddy_push(enum zone_type zone, unsigned int order,
 	q->head = (q->head + ORACLE_SEED_MAX - 1) % ORACLE_SEED_MAX;
 	q->pfns[q->head] = pfn;
 	q->count++;
+	if (harness_buddy_order[pfn] != 0) {
+		fprintf(stderr, "FATAL: push double-mark pfn %lu\n", pfn);
+		abort();
+	}
+	harness_buddy_order[pfn] = (unsigned char)(order + 1);
+}
+
+/* the list_add_tail counterpart (the seed end; the pin's to_tail
+ * insert — buddy_merge_likely / FPI_TO_TAIL). */
+static void harness_buddy_push_tail(enum zone_type zone, unsigned int order,
+				    enum migratetype mt, unsigned long pfn)
+{
+	struct buddy_queue *q = &harness_buddy.q[zone][order][mt];
+
+	if (q->count >= ORACLE_SEED_MAX) {
+		fprintf(stderr, "FATAL: buddy push_tail overflow (zone %d order %u mt %d)\n",
+			(int)zone, order, mt);
+		abort();
+	}
+	q->pfns[(q->head + q->count) % ORACLE_SEED_MAX] = pfn;
+	q->count++;
+	if (harness_buddy_order[pfn] != 0) {
+		fprintf(stderr, "FATAL: push_tail double-mark pfn %lu\n", pfn);
+		abort();
+	}
+	harness_buddy_order[pfn] = (unsigned char)(order + 1);
+}
+
+/* the __del_page_from_free_list counterpart (the merge loop's buddy
+ * removal): the intrusive-list delete, here the queue-slot removal
+ * preserving the head→tail order. */
+static void harness_buddy_del(enum zone_type zone, unsigned int order,
+			      enum migratetype mt, unsigned long pfn)
+{
+	struct buddy_queue *q = &harness_buddy.q[zone][order][mt];
+	unsigned int i;
+
+	for (i = 0; i < q->count; i++) {
+		unsigned int idx = (q->head + i) % ORACLE_SEED_MAX;
+		unsigned int j;
+
+		if (q->pfns[idx] != pfn)
+			continue;
+		for (j = i; j + 1 < q->count; j++)
+			q->pfns[(q->head + j) % ORACLE_SEED_MAX] =
+				q->pfns[(q->head + j + 1) % ORACLE_SEED_MAX];
+		q->count--;
+		if (harness_buddy_order[pfn] != order + 1) {
+			fprintf(stderr, "FATAL: del unlinked pfn %lu order %u\n",
+				pfn, order);
+			abort();
+		}
+		harness_buddy_order[pfn] = 0;
+		return;
+	}
+	fprintf(stderr, "FATAL: del absent pfn %lu order %u\n", pfn, order);
+	abort();
+}
+
+/* `buddy_merge_likely` (page_alloc.c:902-920) — the parent block's
+ * order+1 buddy must be a free block AT order+1 (find_buddy_page_pfn
+ * + page_is_buddy; the single-mt single-zone fixture reads the order
+ * table). buddy_pfn is the merge loop's last computed XOR (the pin's
+ * unmerged buddy_pfn rides on — 0 before the first find). */
+static bool harness_buddy_merge_likely(unsigned long pfn,
+				       unsigned long buddy_pfn,
+				       unsigned int order)
+{
+	unsigned long higher_pfn, hb_pfn;
+
+	if (order >= ORACLE_PAGE_MAX_ORDER - 1)
+		return false;
+	higher_pfn = buddy_pfn & pfn;
+	hb_pfn = higher_pfn ^ (1UL << (order + 1));
+	if (hb_pfn >= ORACLE_MAX_PFN)
+		return false;	/* the find_buddy_page_pfn bound */
+	return harness_buddy_order[hb_pfn] == order + 2;
+}
+
+/* the __free_one_page merge loop (page_alloc.c:953-1041) — the
+ * fixture's page_is_buddy is the order table (the single zone + the
+ * single migratetype collapse the zone_id and mt legs; the guard-page
+ * and capture legs are off, pageblock-mergeability vacuous below
+ * pageblock_order which no free reaches below ORACLE bound). */
+static void harness_free_one_page(unsigned long pfn, unsigned int order)
+{
+	enum zone_type zone = ZONE_NORMAL;
+	enum migratetype mt = MIGRATE_UNMOVABLE;
+	unsigned long buddy_pfn = 0;
+	bool to_tail;
+
+	if (pfn >= ORACLE_MAX_PFN) {
+		fprintf(stderr, "FATAL: free pfn %lu out of range\n", pfn);
+		abort();
+	}
+	if (harness_buddy_order[pfn] != 0) {
+		fprintf(stderr, "FATAL: free already-free pfn %lu\n", pfn);
+		abort();
+	}
+
+	while (order < ORACLE_PAGE_MAX_ORDER) {
+		buddy_pfn = pfn ^ (1UL << order);	/* find_buddy_pfn */
+		if (buddy_pfn >= ORACLE_MAX_PFN)
+			break;
+		if (harness_buddy_order[buddy_pfn] != order + 1)
+			break;	/* !PageBuddy || buddy_order != order */
+		/* The pin's buddy_is_free zone leg: one fixture zone. */
+		harness_buddy_del(zone, order, mt, buddy_pfn);
+		pfn = buddy_pfn & pfn;	/* combined_pfn */
+		order++;
+	}
+
+	/* done_merging: set_buddy_order + the placement (the pin's
+	 * to_tail chain: FPI_TO_TAIL off, SHUFFLE off). */
+	to_tail = harness_buddy_merge_likely(pfn, buddy_pfn, order);
+	if (to_tail)
+		harness_buddy_push_tail(zone, order, mt, pfn);
+	else
+		harness_buddy_push(zone, order, mt, pfn);
+}
+
+/* the expand counterpart (page_alloc.c:1734-1760): the upper halves
+ * list_add at each descent order (the pin's __add_to_free_list(...,
+ * false) = the head — the push end). */
+static void harness_expand(unsigned long pfn, unsigned int low,
+			   unsigned int high)
+{
+	unsigned int size = 1u << high;
+
+	while (high > low) {
+		high--;
+		size >>= 1;
+		harness_buddy_push(ZONE_NORMAL, high, MIGRATE_UNMOVABLE,
+				   pfn + size);
+	}
+}
+
+/* `__rmqueue_smallest` (page_alloc.c:1921-1944): the ascending
+ * current_order scan over the requested mt; the found block's HEAD
+ * (the pop) + page_del_and_expand's expand split to the requested
+ * order. (The fallbacks/steal legs stay fixture-absent — every
+ * fixture block is UNMOVABLE, the request mt; recorded at the
+ * fixture comment above.) */
+static unsigned long harness_buddy_rmqueue(enum zone_type zone,
+					   unsigned int order,
+					   enum migratetype mt)
+{
+	unsigned int co;
+
+	for (co = order; co <= ORACLE_PAGE_MAX_ORDER; co++) {
+		unsigned long pfn = harness_buddy_pop(zone, co, mt);
+
+		if (pfn == (unsigned long)-1)
+			continue;
+		if (co > order)
+			harness_expand(pfn, order, co);
+		return pfn;
+	}
+	return (unsigned long)-1;
 }
 
 static void harness_free_frozen(struct page *page, unsigned int order)
@@ -1508,7 +1707,9 @@ static void harness_free_frozen(struct page *page, unsigned int order)
 		harness_cover_table[pfn + i] = HARNESS_COVER_NONE;
 		harness_page_table[pfn + i] = NULL;
 	}
-	harness_buddy_push(ZONE_NORMAL, order, MIGRATE_UNMOVABLE, pfn);
+	/* the pin's free path: __free_one_page with the merge loop
+	 * (M-B.38 fixture upgrade — see harness_buddy_order above). */
+	harness_free_one_page(pfn, order);
 }
 
 void free_frozen_pages(struct page *page, unsigned int order)
@@ -2209,114 +2410,17 @@ static inline void set_track(struct kmem_cache *s, void *object,
 {
 	(void)s; (void)object; (void)alloc; (void)addr; (void)gfp_flags;
 }
-/* RCU — the deferred FIFO (M-B.24 offline: call_rcu is LIVE —
- * __pcs_flush_all_cpu hands an rcu_free sheaf to
- * rcu_free_sheaf_nobarn). M-B.25 reclaim: the X op ADVANCES the
- * queue (the rcu_do_batch dispatch leg — see case 'X'), so the
- * callback bodies run. The FIFO bound is harness storage — the
- * pin's call_rcu is infallible (per-object rcu_head + the dynamic
- * cblist); the corpus discipline keeps the live queue inside this
- * bound (the handoffs fit — the same cap as the model's
- * RcuQueue::call_rcu admission outside advance, so an overflow is
- * loud on both sides; the model's linked-slab leg absorbs a
- * dispatch-time excess the pin chains per slab — a recorded bound
- * the corpus never crosses). */
-#define H_RCU_CAP 32
-static struct rcu_head *h_rcu_heads[H_RCU_CAP];
-static void (*h_rcu_funcs[H_RCU_CAP])(struct rcu_head *);
-static unsigned long long h_rcu_stamp[H_RCU_CAP];
-static unsigned int h_rcu_len;
-/* M-B.33 (docs/design/slub-rcuqueue-machine.md): the GP
- * bookkeeping the RcuQueue model mirrors 1:1 — the awaited-
- * generation stamp (__call_rcu_common's rcu_seq_snap write),
- * h_gp_open (rcu_start_this_gp's kicked, unfinished GP) and
- * h_completed_gp; case 'X' completes and DONE-gates the batch. */
-static unsigned long long h_completed_gp;
-static unsigned long long h_gp_open;
-static int h_gp_open_valid;
-static unsigned long long h_open_gp(void)
+/* Linked against the pinned callback and GP machinery in rcu/slub.c. */
+extern void slub_call_rcu(struct rcu_head *, void (*)(struct rcu_head *));
+extern struct rcu_head *slub_pending(void);
+extern int slub_batch(void);
+extern void slub_reader(int);
+extern int slub_barrier(void);
+#define call_rcu slub_call_rcu
+static int h_rcu_barrier_total;
+static void rcu_barrier(void)
 {
-	if (!h_gp_open_valid) {
-		h_gp_open = h_completed_gp + 1;
-		h_gp_open_valid = 1;
-	}
-	return h_gp_open;
-}
-static inline void call_rcu(struct rcu_head *head,
-			    void (*func)(struct rcu_head *))
-{
-	if (h_rcu_len >= H_RCU_CAP) {
-		fprintf(stderr, "FATAL: call_rcu FIFO overflow (the "
-				"corpus discipline: the handoffs fit)\n");
-		abort();
-	}
-	h_rcu_heads[h_rcu_len] = head;
-	h_rcu_funcs[h_rcu_len] = func;
-	h_rcu_stamp[h_rcu_len] = h_open_gp();
-	h_rcu_len++;
-}
-/* M-B.38 (flush row) — ONE grace-period ADVANCE batch step: the
- * case 'X' handler's machine-faithful leg (M-B.33,
- * docs/design/slub-rcuqueue-machine.md — the code moved verbatim,
- * behaviour unchanged) factored out so the rcu_barrier quiescence
- * loop below can repeat it. Returns the dispatched count. */
-static unsigned int h_rcu_dispatch_batch(void)
-{
-	unsigned long long gen;
-	unsigned int done = 0, n = 0, k;
-	unsigned long bl;
-
-	if (h_gp_open_valid) {
-		gen = h_gp_open;
-		h_gp_open_valid = 0;
-	} else {
-		gen = h_completed_gp + 1;
-	}
-	h_completed_gp = gen;
-	while (done < h_rcu_len && h_rcu_stamp[done] <= gen)
-		done++;
-	bl = 10; /* tree.c:417 DEFAULT_RCU_BLIMIT */
-	if ((unsigned long)done >> 7 > bl)
-		bl = (unsigned long)done >> 7;
-	n = done < (unsigned int)bl ? done : (unsigned int)bl;
-	for (k = 0; k < n; k++) {
-		struct rcu_head *head = h_rcu_heads[0];
-		void (*func)(struct rcu_head *) = h_rcu_funcs[0];
-
-		h_rcu_len--;
-		memmove(&h_rcu_heads[0], &h_rcu_heads[1],
-			(size_t)h_rcu_len * sizeof(h_rcu_heads[0]));
-		memmove(&h_rcu_funcs[0], &h_rcu_funcs[1],
-			(size_t)h_rcu_len * sizeof(h_rcu_funcs[0]));
-		memmove(&h_rcu_stamp[0], &h_rcu_stamp[1],
-			(size_t)h_rcu_len * sizeof(h_rcu_stamp[0]));
-		func(head);
-	}
-	return n;
-}
-/* rcu_barrier (include/linux/rcupdate.h contract; the pin's IPI
- * round, kernel/rcu/tree.c, is out of slice — flush-recheck.md §5):
- * wait for ALL pending callbacks (incl. ones their bodies re-arm —
- * the real barrier waits) = advance GPs until the FIFO empties. A
- * non-quiescing loop fails loud (no corpus scenario re-arms
- * forever). h_rcu_barrier_total is the 'r' echo observer (the real
- * rcu_barrier returns int; the frozen caller ignores it). */
-static int h_rcu_barrier_total;		/* -1 = not run (sentinel) */
-static int rcu_barrier(void)
-{
-	unsigned int total = 0, rounds = 0;
-
-	h_rcu_barrier_total = -1;
-	while (h_rcu_len) {
-		total += h_rcu_dispatch_batch();
-		if (++rounds > 1000) {
-			fprintf(stderr,
-				"FATAL: rcu_barrier never quiesced (re-arming callbacks are out of corpus)\n");
-			abort();
-		}
-	}
-	h_rcu_barrier_total = (int)total;
-	return 0;
+	h_rcu_barrier_total = slub_barrier();
 }
 /* bit_spin_lock/unlock — single-threaded → outcome-inert (the
  * mirror's recorded convention). */
@@ -3931,10 +4035,10 @@ static void harness_check_conservation(const char *name)
 		sum_pages += PAGE_SIZE << slab->h_order;
 		sum_slab_blocks += (1UL << slab->h_order);
 	}
-	sum_remaining += (unsigned long)harness_buddy_len(ZONE_NORMAL, 0,
-		MIGRATE_UNMOVABLE);
-	sum_remaining += 2UL * harness_buddy_len(ZONE_NORMAL, 1,
-		MIGRATE_UNMOVABLE);
+	for (unsigned int o = 0; o <= ORACLE_MAX_ORDER; o++)
+		sum_remaining += (1UL << o) * harness_buddy_len(ZONE_NORMAL,
+								o,
+								MIGRATE_UNMOVABLE);
 
 	if ((unsigned long)harness_vmstat_slab_unreclaimable +
 	    (unsigned long)harness_vmstat_slab_reclaimable != sum_pages) {
@@ -4094,21 +4198,21 @@ static void harness_dump_S(void)
  * the entry before invoking — so the object is live). */
 static void harness_dump_W(void)
 {
-	unsigned int i;
+	struct rcu_head *head;
 
-	for (i = 0; i < h_rcu_len; i++) {
-		if (h_rcu_funcs[i] == rcu_free_sheaf_nobarn) {
+	for (head = slub_pending(); head; head = head->next) {
+		if (head->func == rcu_free_sheaf_nobarn) {
 			struct slab_sheaf *sheaf = container_of(
-				h_rcu_heads[i], struct slab_sheaf,
+				head, struct slab_sheaf,
 				rcu_head);
 
 			fprintf(harness_dump, "W nobarn %s %u\n",
 				sheaf->cache->name ?
 					sheaf->cache->name : "?",
 				sheaf->size);
-		} else if (h_rcu_funcs[i] == rcu_free_slab) {
+		} else if (head->func == rcu_free_slab) {
 			struct slab *slab = container_of(
-				h_rcu_heads[i], struct slab, rcu_head);
+				head, struct slab, rcu_head);
 
 			fprintf(harness_dump, "W slab %s %lu\n",
 				slab->slab_cache->name ?
@@ -4267,6 +4371,7 @@ static void harness_run_rec(const struct harness_rec *r,
 		harness_check_conservation(scen_name);
 		break;
 	}
+	case 'f': /* free the indexed live allocation, oldest first */
 	case 'F': {
 		struct kmem_cache *s = harness_cache_by_name(r->name);
 		struct harness_alloc_rec top;
@@ -4277,7 +4382,15 @@ static void harness_run_rec(const struct harness_rec *r,
 				r->name);
 			abort();
 		}
-		top = harness_alloc_stack[--harness_alloc_stack_len];
+		unsigned int ix = r->op == 'F' ? harness_alloc_stack_len - 1 : r->count;
+		if (ix >= harness_alloc_stack_len) {
+			fprintf(stderr, "FATAL: f allocation index %u out of range\n", ix);
+			abort();
+		}
+		top = harness_alloc_stack[ix];
+		for (; ix + 1 < harness_alloc_stack_len; ix++)
+			harness_alloc_stack[ix] = harness_alloc_stack[ix + 1];
+		harness_alloc_stack_len--;
 		if (top.cache != s) {
 			fprintf(stderr,
 				"FATAL: F %s — the stack top is a different cache\n",
@@ -4549,30 +4662,15 @@ static void harness_run_rec(const struct harness_rec *r,
 		break;
 	}
 
+	case 'v':
+	case 'u':
+		slub_reader(r->op == 'v');
+		break;
 	case 'X': {
-		/* M-B.25 reclaim, M-B.33 machine-faithful (design
-		 * slub-rcuqueue-machine.md): the grace-period ADVANCE is
-		 * the rcu_do_batch() dispatch leg (kernel/rcu/tree.c)
-		 * over the DONE prefix: the open GP completes (a bare
-		 * X waits one full GP of its own - synchronize_rcu),
-		 * then entries stamped at or below that generation
-		 * dispatch, in the tree.c:2613-2615 quantum
-		 * max(DEFAULT_RCU_BLIMIT=10, done >> 7); the quantum
-		 * excess stays DONE for the next X (the retired
-		 * comment's "injected-progress" full drain ends here -
-		 * the corpus never carried more than 2 pending per X,
-		 * so every X line stays unchanged; the slub-*
-		 * corpus-task scenarios pin the quantum arithmetic on
-		 * the REAL machine). The ready batch is EXTRACTED from
-		 * the FIFO before the first callback runs (pop the
-		 * head BEFORE the invoke), so a call_rcu from a
-		 * running callback stamps a fresh GP and joins a
-		 * LATER batch. The X echo records the dispatched
-		 * count. */
-		unsigned int n = h_rcu_dispatch_batch();
+		int n = slub_batch();
 
 		harness_check_conservation(scen_name);
-		fprintf(harness_dump, "X %u\n", n);
+		fprintf(harness_dump, "X %d\n", n);
 		break;
 	}
 
@@ -4739,12 +4837,13 @@ static void harness_run_rec(const struct harness_rec *r,
 		 * M-B.37 dpw deliveries land HERE, the P5 order
 		 * claim), then the UNCONDITIONAL per-online-cpu
 		 * flush_rcu_sheaf leg per sheaves cache, then the
-		 * rcu_barrier model (advance to quiescence; the
+		 * rcu_barrier marker (entrained on the CPU list; the
 		 * dispatched total is the P6 echo witness). The D
 		 * record shows the acting cpu's dpw drained by the
 		 * barrier. */
 		int dispatched;
 
+		h_rcu_barrier_total = -1;
 		flush_all_rcu_sheaves();
 		if (h_rcu_barrier_total < 0) {
 			/* fail loud: the frozen body must reach the
@@ -4858,6 +4957,7 @@ int main(int argc, char **argv)
 				abort();
 			}
 			break;
+		case 'f':
 		case 'G':
 		case 'H':
 		case 'K':
@@ -4951,6 +5051,8 @@ int main(int argc, char **argv)
 			}
 			break;
 
+		case 'v':
+		case 'u':
 		case 'X':
 			/* M-B.25 reclaim — the grace-period advance
 			 * (X, no args): dispatch the snapshot FIFO

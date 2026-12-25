@@ -1,5 +1,7 @@
 # irq row — kfree_nolock + deferred_percpu_work (M-B.37)
 
+Historical evidence. [Reopened checks and current limits](../repair/README.md).
+
 Register gate: "kfree_nolock and deferred_percpu_work. Connect
 irq_work delivery, drain object and RCU queues, test requeue and
 contention." Inputs reclaim + smp CLOSED (M-B.34, 92e231d). Scope,

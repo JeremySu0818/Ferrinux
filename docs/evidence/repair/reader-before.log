@@ -1,0 +1,22 @@
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+     Running tests/grace_reader.rs (target/debug/deps/grace_reader-cc59d48e8f7a0e72)
+
+running 1 test
+test two_preempted_readers_gate_real_slab_and_xarray_reclamation ... FAILED
+
+failures:
+
+---- two_preempted_readers_gate_real_slab_and_xarray_reclamation stdout ----
+
+thread 'two_preempted_readers_gate_real_slab_and_xarray_reclamation' (2704555) panicked at mm/slub/tests/grace_reader.rs:37:5:
+assertion failed: wait(&mut st, &mut model).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    two_preempted_readers_gate_real_slab_and_xarray_reclamation
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test grace_reader`

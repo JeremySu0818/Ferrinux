@@ -284,6 +284,7 @@ fn slub_cpu_dead_drains_every_cache_newest_first() {
         .unwrap();
 
     slub_cpu_dead(&mut state, &mut model, &zonelist, 1).unwrap();
+    assert!(!state.cpu_online[1]);
 
     // EVERY sheaf cache drained: main id retained but empty, spare
     // freed and cleared, rcu_free deferred and cleared.
@@ -355,6 +356,7 @@ fn slub_cpu_dead_before_registration_fails_loud() {
     // After the registration (step 13 side effect) it dispatches.
     state.cpuhp_slub_dead_registered = true;
     slub_cpu_dead(&mut state, &mut model, &zonelist, 1).unwrap();
+    assert!(!state.cpu_online[1]);
     assert_eq!(state.cache_sheaves[a as usize].percpu[1].spare, SHEAF_NONE);
 }
 
@@ -425,12 +427,14 @@ fn shrink_flush_overflow_retains_and_retries() {
             .unwrap();
     }
 
+    state.current_cpu = 1;
     // Overflow: the completed spare flush stands, but the
     // rejected `rcu_free` handoff returns to its slot.
     assert_eq!(
         kmem_cache_shrink(&mut state, &mut model, &zonelist, a),
         Err(SlabError::RcuQueueOverflow)
     );
+    assert_eq!(state.current_cpu, 1);
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.spare, SHEAF_NONE, "the spare flush completed");
     assert!(state.sheaf_pool.get(spare).is_err());
@@ -530,5 +534,262 @@ fn pcs_flush_all_failed_spare_flush_restores_slots() {
         slabmem::inuse(&model, idx).unwrap(),
         3,
         "no partial effects"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// M-B.38 — the flush_all_cpus_locked driver family (docs/design/
+// flush-recheck.md): has_pcs_used, the online drain, the rcu-sheaf
+// barrier, the mem-offline sweep.
+// ---------------------------------------------------------------------------
+
+/// cpu0's pcs with a 2-object main sheaf on cache `a` (the other
+/// cpus stay bootstrapped-empty).
+fn park_main(state: &mut SlubState, a: u32, cpu: usize, objs: &[u64]) {
+    let main = fill_sheaf(state, a, objs);
+    state.cache_sheaves[a as usize].percpu[cpu].main = main;
+}
+
+#[test]
+fn has_pcs_used_reads_every_slot() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, objs) = setup_slab(&mut state, &mut model, 960, 4);
+    let zero = state.registry.insert(test_cache("hu-zero", 0)).unwrap();
+    // Capacity 0: never used (the mem-offline gate witness).
+    assert!(!slub::flush::has_pcs_used(&state, zero, 0));
+    // Bootstrapped pcs: main exists but EMPTY, no spare/rcu_free.
+    let main = fill_sheaf(&mut state, a, &[]);
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    assert!(!slub::flush::has_pcs_used(&state, a, 0));
+    assert!(!slub::flush::has_pcs_used(&state, a, 1), "out-of-slot cpu");
+    // NON-EMPTY main → used.
+    state.sheaf_pool.get_mut(main).unwrap().size = 1;
+    assert!(slub::flush::has_pcs_used(&state, a, 0));
+    state.sheaf_pool.get_mut(main).unwrap().size = 0;
+    // spare → used.
+    let spare = fill_sheaf(&mut state, a, &objs[1..2]);
+    state.cache_sheaves[a as usize].percpu[0].spare = spare;
+    assert!(slub::flush::has_pcs_used(&state, a, 0));
+    state.cache_sheaves[a as usize].percpu[0].spare = SHEAF_NONE;
+    // rcu_free → used.
+    let rcu_free = fill_sheaf(&mut state, a, &objs[2..3]);
+    state.cache_sheaves[a as usize].percpu[0].rcu_free = rcu_free;
+    assert!(slub::flush::has_pcs_used(&state, a, 0));
+}
+
+#[test]
+fn flush_all_cpus_locked_drains_online_skips_unused_and_dead() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 962, 4);
+    park_main(&mut state, a, 0, &objs[..1]); // cpu0 used
+    park_main(&mut state, a, 2, &objs[1..2]); // cpu2 used (ONLINE)
+    park_main(&mut state, a, 3, &objs[2..3]); // cpu3 used but OFFLINE
+    state.cpu_online[3] = false;
+    // cpu1 stays bootstrapped-empty → gate skips it.
+
+    slub::flush::flush_all_cpus_locked(&mut state, &mut model, &zonelist, a).unwrap();
+
+    assert!(
+        !state.slub_flush[0].skip && !state.slub_flush[2].skip,
+        "used ONLINE cpus drained"
+    );
+    assert!(state.slub_flush[1].skip, "unused cpu skipped");
+    assert_eq!(
+        state.slub_flush[3].s,
+        slub::init_chain::CACHE_NONE,
+        "dead cpu never visited"
+    );
+    assert_eq!(state.current_cpu, 0, "the acting cpu is restored");
+    assert_eq!(
+        state
+            .sheaf_pool
+            .get(state.cache_sheaves[a as usize].percpu[0].main)
+            .unwrap()
+            .size,
+        0
+    );
+    assert_eq!(
+        state
+            .sheaf_pool
+            .get(state.cache_sheaves[a as usize].percpu[2].main)
+            .unwrap()
+            .size,
+        0
+    );
+    assert_eq!(
+        state
+            .sheaf_pool
+            .get(state.cache_sheaves[a as usize].percpu[3].main)
+            .unwrap()
+            .size,
+        1,
+        "the DEAD cpu's sheaf survives (its teardown owned the drain)"
+    );
+}
+
+#[test]
+fn flush_rcu_sheaves_on_cache_is_unconditional_and_keeps_skip() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, objs) = setup_slab(&mut state, &mut model, 964, 2);
+    // cpu1 owns an rcu_free sheaf; cpu0 owns nothing.
+    let rcu_free = fill_sheaf(&mut state, a, &objs[..1]);
+    state.cache_sheaves[a as usize].percpu[1].rcu_free = rcu_free;
+    // A stale skip decision must SURVIVE (the pin's INIT_WORK
+    // writes only the work and sfw->s — P3's contrast to the
+    // flush_all_cpus_locked gate).
+    state.slub_flush[1].skip = true;
+
+    slub::flush::flush_rcu_sheaves_on_cache(&mut state, a).unwrap();
+
+    assert_eq!(
+        state.cache_sheaves[a as usize].percpu[1].rcu_free,
+        SHEAF_NONE
+    );
+    assert!(state.slub_flush[1].skip, "the drain leg never touches skip");
+    for cpu in 0..slub::sheaf::NR_POSSIBLE_CPUS {
+        if state.cpu_online[cpu] {
+            assert_eq!(state.slub_flush[cpu].s, a, "EVERY online cpu was targeted");
+        }
+    }
+    assert_eq!(
+        state.rcu.pending_len(),
+        1,
+        "the detached sheaf reached call_rcu"
+    );
+    assert!(
+        matches!(state.rcu.pending_slice()[0], Some((RcuKind::SheafNoBarn(s, c), _)) if s == rcu_free && c == a)
+    );
+}
+
+#[test]
+fn flush_all_rcu_sheaves_barriers_first_and_dispatches_all() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 966, 2);
+    // The dpw leg: a full rcu_free sheaf QUEUED by the gated path.
+    let queued = fill_sheaf(&mut state, a, &objs[..1]);
+    state.deferred[0].llist_add_sheaf(a, queued).unwrap();
+    // The pcs leg: a second sheaf sitting in cpu1's rcu_free slot.
+    let slotted = fill_sheaf(&mut state, a, &objs[1..2]);
+    state.cache_sheaves[a as usize].percpu[1].rcu_free = slotted;
+
+    slub::flush::flush_all_rcu_sheaves(&mut state, &mut model, &zonelist).unwrap();
+
+    assert_eq!(
+        state.deferred[0].sheaf_pending_len(),
+        0,
+        "the barrier delivered FIRST"
+    );
+    assert_eq!(
+        state.rcu.pending_len(),
+        0,
+        "rcu_barrier dispatched both preceding callbacks"
+    );
+    assert_eq!(
+        state.rcu.n_cbs_invoked, 2,
+        "both sheaf handoffs counted (tree.c:2685)"
+    );
+    // The dpw handoff rode the BARN kind: a non-empty sheaf with
+    // barn room is RETAINED on the full list (pin reuse). The
+    // flush_rcu_sheaf handoff rode the NOBARN kind: flush + free.
+    assert_eq!(
+        state.barns[a as usize].nr_full(),
+        1,
+        "the barn kept the full sheaf"
+    );
+    assert!(
+        state.sheaf_pool.get(slotted).is_err(),
+        "the nobarn sheaf was freed"
+    );
+}
+
+#[test]
+fn deferred_work_barrier_runs_possible_cpus() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 968, 1);
+    // Pending work on a DEAD cpu (the pin's for_each_possible_cpu):
+    state.cpu_online[2] = false;
+    let sh = fill_sheaf(&mut state, a, &objs[..1]);
+    state.deferred[2].llist_add_sheaf(a, sh).unwrap();
+
+    slub::flush::deferred_work_barrier(&mut state, &mut model, &zonelist).unwrap();
+
+    assert_eq!(
+        state.deferred[2].sheaf_pending_len(),
+        0,
+        "dead cpu's work ran too"
+    );
+    assert!(!state.deferred[2].irq_work_queued());
+    assert_eq!(state.current_cpu, 0, "acting cpu restored");
+}
+
+#[test]
+fn slab_mem_going_offline_sweeps_every_cache_and_returns_zero() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    // Two caches: `a` (sheaves, cpu0 sheaf parked) + `b` (capacity
+    // 0, one fully-held slab).
+    let (a, mut objs) = setup_slab(&mut state, &mut model, 970, 4);
+    let b_slab = {
+        model
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 972)
+            .unwrap();
+        let b = state
+            .registry
+            .insert(test_cache("flush-b-nosheaf", 0))
+            .unwrap();
+        state.barns[b as usize].allocated = true;
+        let slab = new_slab(
+            &mut state,
+            &mut model,
+            &zonelist,
+            b,
+            0,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE,
+        )
+        .unwrap()
+        .expect("seeded slab");
+        let s = *state.registry.get(b).unwrap();
+        let mut out = vec![0u64; 2];
+        slub::slab::alloc_from_new_slab(
+            &mut model,
+            &mut state.node_lists[b as usize],
+            &s,
+            slab.base_pfn,
+            &mut out,
+            2,
+        )
+        .unwrap();
+        slab.base_pfn
+    };
+    park_main(&mut state, a, 0, &objs.drain(..2).collect::<Vec<_>>());
+    // Free the two remaining `a` objects directly to the slab
+    // (cpu0 sheaf lock HELD would route around — here straight).
+    let held = objs.clone();
+    for o in held {
+        slub::free::kmem_cache_free(&mut state, &mut model, &zonelist, a, o).unwrap();
+    }
+
+    let ret =
+        slub::flush::slab_mem_going_offline_callback(&mut state, &mut model, &zonelist).unwrap();
+
+    assert_eq!(ret, 0, "the callback's constant 0");
+    // Cache a: sheaf drained into the slab → all four objects free
+    // → the slab DISCARDED by the sweep's do-shrink/drain legs.
+    assert!(!slabmem::is_slab(&model, 970), "the fully free a-slab died");
+    // Cache b: capacity 0 — the sweep STILL did its node shrink; the
+    // two held objects keep the slab alive.
+    assert!(
+        slabmem::is_slab(&model, b_slab),
+        "held objects survive the sweep"
     );
 }

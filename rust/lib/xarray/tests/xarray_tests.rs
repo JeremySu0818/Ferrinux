@@ -329,8 +329,11 @@ fn traversal_free_functions() {
 // include/linux/xarray.h:1240-1245/:1488-1491).
 // ---------------------------------------------------------------------------
 
+static READER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn xa_load_wrapper() {
+    let _guard = READER.lock().unwrap();
     // xarray.c:1617-1630 — xa_load (the read-path wrapper).
     let xa = XArray::new();
     xa.xa_head.store(xa_mk_value(42), Ordering::Relaxed);
@@ -388,6 +391,7 @@ fn xas_find_bounds() {
 
 #[test]
 fn xas_find_helpers() {
+    let _guard = READER.lock().unwrap();
     // xarray.h:1240-1245 (xa_parent) + :1488-1491 (xas_not_node).
     let node = XaNode::new();
     let parent = XaNode::new();
@@ -400,7 +404,7 @@ fn xas_find_helpers() {
     assert!(xas_not_node(XAS_BOUNDS));
     assert!(xas_not_node(XAS_RESTART));
     assert!(!xas_not_node(node_addr)); // 8-aligned → &3 == 0.
-                                       // rcu_read_lock/unlock are no-ops (the early-boot reduction).
+
     rcu_read_lock();
     rcu_read_unlock();
 }

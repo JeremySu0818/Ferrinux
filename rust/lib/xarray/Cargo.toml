@@ -20,3 +20,4 @@ spinlock = { path = "../../kernel/locking/spinlock" }
 # (xarray.c:260) — the RCU callback slice (design rcu-callback-slice.md
 # §5 increment 21d "on the RCU seam").
 rcu = { path = "../../kernel/rcu" }
+task = { path = "../../kernel/task" }

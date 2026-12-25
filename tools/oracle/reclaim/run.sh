@@ -75,7 +75,7 @@ echo "== 2/4 oracle compile =="
 gcc -std=gnu11 -O2 -Wall -Wno-format -Wno-unused-variable \
 	-Wno-unused-but-set-variable -Wno-unused-function \
 	-I "$OUT" -c tools/oracle/slub-init/oracle_main.c -o "$OUT/oracle_main.o"
-gcc "$OUT/oracle_main.o" -o "$OUT/oracle" -Wl,--gc-sections
+bash "$HERE/../slub-init/link.sh" "$OUT" "$REF"
 
 echo "== 3/4 run both sides =="
 "$OUT/oracle" "$CORPUS" "$OUT/c-dump.txt"

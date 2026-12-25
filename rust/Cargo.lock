@@ -210,6 +210,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "irq-work"
+version = "0.0.0"
+
+[[package]]
 name = "kernel-exit"
 version = "0.0.0"
 
@@ -400,7 +404,11 @@ name = "slub"
 version = "0.0.0"
 dependencies = [
  "buddy",
+ "irq-work",
  "memblock",
+ "rcu",
+ "task",
+ "xarray",
 ]
 
 [[package]]
@@ -509,4 +517,5 @@ version = "0.0.0"
 dependencies = [
  "rcu",
  "spinlock",
+ "task",
 ]

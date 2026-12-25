@@ -124,13 +124,14 @@ impl Runner {
             gp2,
             0, // the C g_warn_count — no reachable WARN site in this grammar
         ));
+        drop(cache);
         if xa_is_node(head) {
             unsafe { self.dump_node(xa_to_node(head)) };
         }
         // The K line: the pending-callback chain as node ids (the C
         // container_of via offsetof(struct xa_node, rcu_head)).
         self.out.push_str(" K");
-        let mut p = rcu_data_this_cpu().cblist.head;
+        let mut p = rcu_data_this_cpu().cblist.head();
         if p.is_null() {
             self.out.push_str(" -");
         } else {
@@ -155,7 +156,8 @@ impl Runner {
         let mut ret_entry = false;
         match op {
             "N" => {
-                xa_env_reset(a as usize);
+                // SAFETY: serialized fresh scenario with no surviving node users.
+                unsafe { xa_env_reset(a as usize) };
                 self.xa = XArray::new();
                 self.gp_seq = 0;
             }

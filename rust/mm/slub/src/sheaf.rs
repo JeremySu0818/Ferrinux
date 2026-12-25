@@ -876,6 +876,21 @@ pub struct SlubState {
     pub current_cpu: usize,
     /// The deferred RCU callback queue (grace periods).
     pub rcu: crate::rcu::RcuQueue,
+    /// The ONLINE cpu set (the pin's `for_each_online_cpu` domain —
+    /// cpu-online state is owned by the cpuhp core, out of slice like
+    /// the `cpuhp_slub_dead_registered` flag; the differential corpus
+    /// scripts it like [`SlubState::current_cpu`]: boot = all
+    /// possible cpus online, the `D <cpu>` leg marks the dead one
+    /// after the `slub_cpu_dead` teardown). The flush/shrink drivers
+    /// iterate this set; `deferred_work_barrier` iterates every
+    /// POSSIBLE cpu.
+    pub cpu_online: [bool; NR_POSSIBLE_CPUS],
+    /// The `DEFINE_PER_CPU(struct slub_flush_work, slub_flush)`
+    /// (slub.c:521): the per-cpu flush work slot — the pin's
+    /// `slub_flush_work` (slub.c:514-517). `skip` carries the
+    /// `flush_all_cpus_locked` `has_pcs_used` decision beyond the
+    /// driver's return (the corpus's drain witness).
+    pub slub_flush: [crate::flush::SlubFlushWork; NR_POSSIBLE_CPUS],
     /// The `DEFINE_PER_CPU deferred_percpu_work` (slub.c:4123-4127):
     /// one instance per possible cpu (the `this_cpu_ptr` resolution
     /// indexes [`SlubState::current_cpu`]) — the kfree_nolock and
@@ -923,7 +938,9 @@ impl SlubState {
             cpus: [crate::lock::CpuState::new(); NR_POSSIBLE_CPUS],
             current_cpu: BSP_CPU,
             rcu: crate::rcu::RcuQueue::new(),
-            deferred: [crate::defer::DeferredWork::new(); NR_POSSIBLE_CPUS],
+            cpu_online: [true; NR_POSSIBLE_CPUS],
+            slub_flush: [crate::flush::SlubFlushWork::NEW; NR_POSSIBLE_CPUS],
+            deferred: [const { crate::defer::DeferredWork::new() }; NR_POSSIBLE_CPUS],
             // The c.4 init-window defaults (the baseline's globals at
             // the kmem_cache_init entry: slab_state DOWN — slab.h:390;
             // the kmem_cache/kmem_cache_node pointers NULL — slub.c:

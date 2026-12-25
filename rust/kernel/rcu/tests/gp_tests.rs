@@ -614,8 +614,7 @@ fn do_batch_kick_raises_blimit_and_recovers() {
 /// tick on that cpu (the flavor hook's QS report, the frozen
 /// rcu_pending raise decision, the stall witness, the tick count).
 fn s_op(b: &mut Boot, cpu: usize, user: bool) {
-    b.gp
-        .rcu_sched_clock_irq(&mut b.rdp[cpu], user, &mut task::Task::new());
+    b.gp.rcu_sched_clock_irq(&mut b.rdp[cpu], user, &mut task::Task::new());
 }
 
 #[test]

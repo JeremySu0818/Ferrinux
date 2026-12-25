@@ -20,15 +20,10 @@ of the oracle (never silently dropped):
   defer.rs module), and the corpus `W` op's `fail:` fallback is
   FATAL. Closing it needs the kvfree_rcu batching subsystem as
   its own unit.
-- **The real `irq_work` machinery** (`irq_work_queue` → the
-  llist + raise, the IRQ-exit delivery hook, `irq_work_cancel`/
-  `irq_work_sync`). The dpw contract is currently modeled as a
-  per-cpu pending flag + the scripted `M` delivery (pending-
-  gated: an unqueued `M` runs nothing — pinned in defer_tests
-  and by the corpus D columns). The irq_work subsystem port is
-  its own future row; `deferred_work_barrier`
-  (irq_work_sync × nr_possible_cpu, slub.c:4182-4189) is the
-  `flush` row's input, already register-tracked there.
+- Local irq_work claim, pending, busy and requeue run under a serialized
+  owner. Delivery still uses scripted M or synchronous flush. Verify x86
+  self-IPI, sysvec_irq_work, raised-list drain and irq_work_sync under
+  contention before closing irq (arch/x86/kernel/irq_work.c, kernel/irq_work.c).
 - `kfree_nolock`'s `WARN_ONCE` large_kmalloc leg (virt_to_slab
   miss) is corpus-unreachable (the stack holds only live slab
   objects); rust keeps the leg and defer_tests pins the

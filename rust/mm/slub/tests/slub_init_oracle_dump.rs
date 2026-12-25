@@ -142,6 +142,7 @@ enum Rec {
         count: u32,
     },
     Free {
+        index: Option<usize>,
         name: String,
     },
     /// M-B.13f.4a — the BULK family (`G <name> <count>` = bulk alloc,
@@ -204,6 +205,16 @@ enum Rec {
     /// callbacks enqueued by callbacks wait for the next `X`. The
     /// echo `X <n>` carries the dispatched-count snapshot.
     RcuAdvance,
+    Reader(bool),
+    /// M-B.38 flush — `s <name>`: the kmem_cache_shrink driver
+    /// (flush_all drain + __kmem_cache_do_shrink).
+    Shrink {
+        name: String,
+    },
+    /// M-B.38 flush — `r`: flush_all_rcu_sheaves (the barrier driver).
+    FlushRcuSheaves,
+    /// M-B.38 flush — `o`: slab_mem_going_offline_callback.
+    MemOffline,
     /// M-B.37 irq — the NOLOCK free (`J <name> <count>`):
     /// `kfree_nolock` on the stack TOP count objects (the H/F LIFO
     /// discipline); the O echo per object (the F shape) + the D
@@ -321,7 +332,7 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     Rec::Alloc { name, count }
                 });
             }
-            "F" => {
+            "F" | "f" => {
                 let name = parts
                     .next()
                     .unwrap_or_else(|| panic!("F name, line {}", lineno + 1))
@@ -331,7 +342,11 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     "F before any S (line {})",
                     lineno + 1
                 );
-                scenarios.last_mut().unwrap().push(Rec::Free { name });
+                let index = (op == "f").then(|| parts.next().expect("f index").parse().unwrap());
+                scenarios
+                    .last_mut()
+                    .unwrap()
+                    .push(Rec::Free { name, index });
             }
             "G" | "H" | "K" => {
                 // M-B.13f.4a/b — the bulk + size-query records
@@ -453,6 +468,10 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     .unwrap()
                     .push(Rec::RcuSeed { name, cpu });
             }
+            "v" | "u" => scenarios
+                .last_mut()
+                .expect("reader before S")
+                .push(Rec::Reader(op == "v")),
             "X" => {
                 // M-B.25 reclaim — the grace-period advance (X,
                 // no args).
@@ -519,6 +538,38 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     lineno + 1
                 );
                 scenarios.last_mut().unwrap().push(Rec::IrqDelivery);
+            }
+            "s" => {
+                // M-B.38 flush — the kmem_cache_shrink driver
+                // (s <name>).
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("s name, line {}", lineno + 1))
+                    .to_string();
+                assert!(
+                    scenarios.last().is_some(),
+                    "s before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::Shrink { name });
+            }
+            "r" => {
+                // M-B.38 flush — flush_all_rcu_sheaves (no args).
+                assert!(
+                    scenarios.last().is_some(),
+                    "r before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::FlushRcuSheaves);
+            }
+            "o" => {
+                // M-B.38 flush — the mem-offline sweep (no args).
+                assert!(
+                    scenarios.last().is_some(),
+                    "o before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::MemOffline);
             }
             "C" => {
                 let name = parts
@@ -715,9 +766,11 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             }
                         }
                     }
-                    Rec::Free { name } => {
-                        let (top_name, obj) =
-                            stack.pop().expect("F with an empty allocation stack");
+                    Rec::Free { name, index } => {
+                        let (top_name, obj) = match index {
+                            Some(i) => stack.remove(i),
+                            None => stack.pop().expect("F with an empty allocation stack"),
+                        };
                         assert_eq!(
                             top_name, name,
                             "F {name} — the stack top is a different cache"
@@ -864,23 +917,14 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         pcs.spare = SHEAF_NONE;
                         o_lines.push(format!("R {name} {cpu}"));
                     }
+                    Rec::Reader(true) => task::rcu_read_lock(),
+                    Rec::Reader(false) => task::rcu_read_unlock(),
                     Rec::RcuAdvance => {
-                        // M-B.25 reclaim, M-B.34 recheck — the
-                        // grace-period advance through the PRODUCTION
-                        // dispatcher: the pin's rcu_do_batch extracts
-                        // the DONE segment and invokes at most the
-                        // blimit quantum (tree.c:2613-2615), and
-                        // RETURNS the invoked count (tree.c:2684) —
-                        // the echo carries that return, exactly as the
-                        // C stub's case 'X' echoes its dispatched n.
-                        // (The retired reading echoed a pending_len()
-                        // snapshot — equal only while a pass never
-                        // crosses the quantum; the rc-quantum-*
-                        // scenarios pin the split.)
-                        let n =
-                            slub::rcu::synchronize_rcu(&mut state, &mut model, &zonelist)
-                                .unwrap_or_else(|e| panic!("X: synchronize_rcu: {e:?}"));
-                        o_lines.push(format!("X {n}"));
+                        match slub::rcu::synchronize_rcu(&mut state, &mut model, &zonelist) {
+                            Ok(n) => o_lines.push(format!("X {n}")),
+                            Err(slub::slab::SlabError::RcuGracePending) => o_lines.push("X -1".into()),
+                            Err(e) => panic!("X: synchronize_rcu: {e:?}"),
+                        }
                     }
                     Rec::NolockFree { name, count } => {
                         // M-B.37 irq — the harness J: kfree_nolock
@@ -970,6 +1014,46 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         .unwrap_or_else(|e| panic!("M: run_deferred_work: {e:?}"));
                         o_lines.push(format!("M {objs} {sheaves}"));
                         o_lines.push(dpw_record(&state));
+                    }
+                    Rec::Shrink { name } => {
+                        // M-B.38 — kmem_cache_shrink through the
+                        // PRODUCTION recomposition (flush_all → the
+                        // has_pcs_used-gated online-cpu drain →
+                        // __kmem_cache_do_shrink). The drain witness:
+                        // the online cpus whose slub_flush skip flag
+                        // the gate left false (the C harness reads the
+                        // same slub_flush slots post-call).
+                        let cache_id = cache_id_by_name(&state, &name);
+                        let ret = slub::shrink::kmem_cache_shrink(
+                            &mut state,
+                            &mut model,
+                            &zonelist,
+                            cache_id,
+                        )
+                        .unwrap_or_else(|e| panic!("s {name}: {e:?}"));
+                        let drained = (0..NR_POSSIBLE_CPUS)
+                            .filter(|&c| state.cpu_online[c] && !state.slub_flush[c].skip)
+                            .count();
+                        o_lines.push(format!("s {name} {ret} {drained}"));
+                    }
+                    Rec::FlushRcuSheaves => {
+                        // Compare callbacks through the barrier position,
+                        // excluding the C marker and later enqueues.
+                        let before = state.rcu.n_cbs_invoked;
+                        slub::flush::flush_all_rcu_sheaves(&mut state, &mut model, &zonelist)
+                            .unwrap_or_else(|e| panic!("r: {e:?}"));
+                        let dispatched = state.rcu.n_cbs_invoked - before;
+                        o_lines.push(format!("r {dispatched}"));
+                        o_lines.push(dpw_record(&state));
+                    }
+                    Rec::MemOffline => {
+                        // M-B.38 — slab_mem_going_offline_callback
+                        // (EVERY registry cache: online drain + node
+                        // shrink; the callback's constant 0).
+                        let ret =
+                            slub::flush::slab_mem_going_offline_callback(&mut state, &mut model, &zonelist)
+                                .unwrap_or_else(|e| panic!("o: {e:?}"));
+                        o_lines.push(format!("o {ret}"));
                     }
                     Rec::Create {
                         name,

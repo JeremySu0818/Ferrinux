@@ -1,0 +1,40 @@
++ cargo +nightly miri test --locked -p rcu --test call_rcu_tests
+   Compiling rcu v0.0.0 (/home/jeremy/ferrinux/rust/kernel/rcu)
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.08s
+     Running tests/call_rcu_tests.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/rcu/7dd933b7e74d7b30/out/call_rcu_tests-7dd933b7e74d7b30)
+
+running 7 tests
+test disabled_nonempty_cblist_drops_through_without_reinit ... ok
+test enqueues_are_fifo_with_func_stored ... FAILED
+test first_call_inits_the_disabled_cblist_and_enqueues ... FAILED
+test irqs_disabled_gates_the_kick_guard ... ok
+test kick_guard_is_strict_greater_than ... ok
+test null_func_returns_without_enqueuing ... ok
+test reference_qhimark_is_unreachable_for_a_boot_corpus ... ok
+
+failures:
+
+---- enqueues_are_fifo_with_func_stored stdout ----
+
+thread 'enqueues_are_fifo_with_func_stored' (1002) panicked at kernel/rcu/tests/call_rcu_tests.rs:81:5:
+assertion `left == right` failed
+  left: [1359291, 1361375, 1361884]
+ right: [1368367, 1368523, 1368660]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+note: in Miri, you may have to set `MIRIFLAGS=-Zmiri-env-forward=RUST_BACKTRACE` for the environment variable to have an effect
+
+---- first_call_inits_the_disabled_cblist_and_enqueues stdout ----
+
+thread 'first_call_inits_the_disabled_cblist_and_enqueues' (1003) panicked at kernel/rcu/tests/call_rcu_tests.rs:52:5:
+assertion `left == right` failed
+  left: 1623284
+ right: 1625492
+
+
+failures:
+    enqueues_are_fifo_with_func_stored
+    first_call_inits_the_disabled_cblist_and_enqueues
+
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+
+error: test failed, to rerun pass `-p rcu --test call_rcu_tests`

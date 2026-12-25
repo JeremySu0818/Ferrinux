@@ -233,6 +233,10 @@ pub enum SlabError {
     LocalUnlockUnheld,
     /// The RCU deferred-callback queue reached its bound.
     RcuQueueOverflow,
+    /// The barrier could not advance past an outstanding callback.
+    RcuBarrierStall,
+    /// A reader or remote CPU still owes a quiescent state.
+    RcuGracePending,
     /// The `deferred_percpu_work.objects` queue reached its bound.
     DeferredQueueOverflow,
     /// The `deferred_percpu_work.rcu_sheaves` queue reached its

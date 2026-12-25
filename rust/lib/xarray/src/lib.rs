@@ -760,23 +760,8 @@ pub const fn xas_not_node(node: u64) -> bool {
 // x.3 — the read-path API + the RCU read-side (include/linux/rcupdate.h
 // :844-883 + lib/xarray.c:1617-1630).
 //
-// rcu_read_lock/unlock = preempt_disable/enable (__rcu_read_lock
-// rcupdate.h:110-120 — the non-PREEMPT_RCU path). The early-boot
-// payload has no scheduler/preemption → the no-op model (the recorded
-// reduction: the observable behavior is identical — no preemption).
-// ---------------------------------------------------------------------------
-
-/// `rcu_read_lock` (rcupdate.h:844-852): `__rcu_read_lock()` =
-/// `preempt_disable()` (rcupdate.h:110-113) + the lockdep annotations
-/// (no-op at runtime). The early-boot no-scheduler model: the no-op.
-#[inline]
-pub fn rcu_read_lock() {}
-
-/// `rcu_read_unlock` (rcupdate.h:875-883): `__rcu_read_unlock()` =
-/// `preempt_enable()` (rcupdate.h:115-120) + the lockdep annotations.
-/// The early-boot no-scheduler model: the no-op.
-#[inline]
-pub fn rcu_read_unlock() {}
+// PREEMPT_RCU tracks nesting on the acting task, even for xa_load.
+pub use task::{rcu_read_lock, rcu_read_unlock};
 
 /// `xa_load` (xarray.c:1617-1630): load the entry at `index` (the
 /// read-path wrapper — XA_STATE + the rcu_read_lock + the xas_load/
@@ -815,11 +800,8 @@ pub unsafe fn xa_load(xa: &XArray, index: u64) -> u64 {
 //   * this_cpu_read(rcu_data) — the XA_RCU_DATA global (an RcuData);
 //     call_rcu enqueues the node's EMBEDDED rcu_head (the
 //     private_list/rcu_head union, xarray.h:1175-1178 — the alias
-//     offset 24 is a layout pin). The grace-period/batch mechanics
-//     (rcu_do_batch) are the tracked deferred slice: the driver's
-//     scripted GP step (advance + extract_done + invoke-in-order, the
-//     rcu-crate mirror functions) is the shared model on BOTH sides
-//     of the differential.
+//     offset 24 is a layout pin). The shared GP machine advances
+//     the segments before rcu_core invokes the callbacks.
 //   * xa_lock — the no-op (the single-threaded host/oracle model;
 //     the qspinlock itself is mirrored and oracle-differentially
 //     verified in the spinlock crate; the x.3 xa_load precedent).
@@ -1118,7 +1100,11 @@ impl XaNodeCache {
     /// ...) model): `cap` zeroed objects, the free stack ordered so
     /// the first allocations come out 0, 1, 2, ... (the harness
     /// model, both sides identical).
-    pub fn rebuild(&mut self, cap: usize) {
+    ///
+    /// # Safety
+    /// Exclusive scenario reset. No live node access or pending
+    /// invocation may survive from the previous cache.
+    pub unsafe fn rebuild(&mut self, cap: usize) {
         let cap = cap.min(XA_CACHE_CAP);
         for slot in XA_NODE_POOL.iter() {
             unsafe { *slot.0.get() = XaNode::new() };
@@ -1204,16 +1190,9 @@ impl XaNodeCache {
     }
 }
 
-struct CacheCell(UnsafeCell<XaNodeCache>);
-/// SAFETY: the single-threaded host/oracle model — all access is
-/// sequential under the (modelled) xa_lock discipline, the C
-/// harness's g_node_cache global's same discipline. Never aliased
-/// simultaneously (each access site is sequential).
-unsafe impl Sync for CacheCell {}
-
-/// The radix_tree_node_cachep global (xarray.c:309 etc. — the cache
-/// the frozen code names directly).
-static XA_NODE_CACHE: CacheCell = CacheCell(UnsafeCell::new(XaNodeCache {
+use rcu::slot::{Guard, Slot};
+static GP_WAIT: Slot<Option<u64>> = Slot::new(None);
+static XA_NODE_CACHE: Slot<XaNodeCache> = Slot::new(XaNodeCache {
     cap: 0,
     free: [0; XA_CACHE_CAP],
     nfree: 0,
@@ -1221,25 +1200,12 @@ static XA_NODE_CACHE: CacheCell = CacheCell(UnsafeCell::new(XaNodeCache {
     n_alloc: 0,
     n_free: 0,
     n_fail: 0,
-}));
+});
 
-/// The model's CPU count + the rcu_data/Machine globals MOVED to
-/// the rcu crate with M-B.32 (docs/design/rcu-reader-block.md §3:
-/// the blocked-reader production chain `rcu_read_unlock_special`
-/// and its family reaches the singletons parameter-free, so they
-/// must live in the crate owning the frozen legs). The xarray
-/// crate's call_rcu path and the corpus-xa interpreter keep their
-/// `xarray::*` imports through these re-exports (M-B.30's
-/// byte-identity gates re-run unchanged).
 pub use rcu::gp::{gp_state, rcu_data_cpus, rcu_data_this_cpu, RCU_MODEL_CPUS};
 
-/// The node-cache global (the radix_tree_node_cachep model).
-///
-/// # Safety
-///
-/// Single-threaded access discipline (see CacheCell).
-pub fn node_cache() -> &'static mut XaNodeCache {
-    unsafe { &mut *XA_NODE_CACHE.0.get() }
+pub fn node_cache() -> Guard<XaNodeCache> {
+    XA_NODE_CACHE.borrow()
 }
 
 /// The environment reset for a fresh scenario: rebuild the node
@@ -1248,13 +1214,15 @@ pub fn node_cache() -> &'static mut XaNodeCache {
 /// BOOT-time cblist init (rcu_init_one/rcu_data_init — the state the
 /// baseline guarantees before any call_rcu/GP work: `init` must run
 /// IN PLACE on the static — the self-referential tails).
-pub fn xa_env_reset(cap: usize) {
+///
+/// # Safety
+/// Reset only between serialized scenarios. Abandon all previous
+/// trees, callback queues and readers before reusing their storage.
+pub unsafe fn xa_env_reset(cap: usize) {
     node_cache().rebuild(cap);
     *rcu_data_this_cpu() = RcuData::zeroed();
     rcu_data_this_cpu().cblist.init();
-    // The C harness's per-scenario rcu_state re-init (the GP machine
-    // is plain state — no self-referential links — so replacing it is
-    // sound, unlike the cblist above).
+    *GP_WAIT.borrow() = None;
     *gp_state() = Machine::new();
 }
 
@@ -1262,12 +1230,15 @@ pub fn xa_env_reset(cap: usize) {
 /// (the union at XA_NODE_RCU_HEAD_OFFSET), the slot/tag zeroing (the
 /// "must only free zeroed nodes into the slab" memset pair), the
 /// private_list INIT (the model's zero encoding), and the cache free.
-/// (A SAFE fn signature — it is the fn(*mut RcuHead) callback value
-/// call_rcu stores and the scripted batch invokes; the C is a plain
-/// function. Its PRECONDITION — `head` is the rcu_head of a live
-/// cache-allocated node whose entries are all dead — is maintained by
-/// every xa_node_free/xas_destroy call site.)
-pub fn radix_tree_node_rcu_free(head: *mut RcuHead) {
+///
+/// # Safety
+/// The head belongs to a detached, exclusively owned pool node.
+/// No readers or callbacks may still access it after reclamation.
+///
+/// ```compile_fail
+/// let _: fn(*mut rcu::RcuHead) = xarray::radix_tree_node_rcu_free;
+/// ```
+pub unsafe fn radix_tree_node_rcu_free(head: *mut RcuHead) {
     let node = unsafe { (head as *mut u8).sub(XA_NODE_RCU_HEAD_OFFSET) as u64 };
     let np = node as *mut XaNode;
     unsafe {
@@ -1301,14 +1272,14 @@ pub unsafe fn xa_node_free(node: u64) {
     // list_empty is the zero encoding, always true (a never-linked
     // list) — the check cannot fire (the same in the C harness).
     call_rcu(
-        rcu_data_this_cpu(),
+        &mut rcu_data_this_cpu(),
         head,
         Some(radix_tree_node_rcu_free),
         false,
         // rcu_is_watching() env read (kernel context): the G-4b
         // seam parameter.
         true,
-        gp_state(),
+        &mut gp_state(),
     );
 }
 
@@ -2310,81 +2281,23 @@ pub unsafe fn xa_insert(xa: &XArray, index: u64, entry: u64, gfp: u32) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// The scripted GP step — the rcu_core()/rcu_advance_cbs()/rcu_do_batch()
-// analogue for this phase (design rcu-callback-slice.md §3: the softirq
-// machinery is the tracked deferred slice; this step is the SHARED
-// model on both sides of the xarray oracle: the C harness implements
-// the identical sequence over the FROZEN rcu_segcblist functions —
-// the 21c oracle proves those functions).
-//
-// One step, in the baseline's rcu_advance_cbs + rcu_do_batch order
-// (kernel/rcu/tree.c:1216-1232 + the do_batch extract): (1) bump the
-// root gp counter one GP (the scripted GP completes); (2)
-// rcu_segcblist_advance against that poll state; (3)
-// rcu_segcblist_accelerate classifying the rest (tree.c:1163-1165
-// get_state_synchronize_rcu_full + rcu_segcblist_accelerate — the
-// snapshot's `norm` is rcu_seq_snap of the gp counter: modelled from
-// the SAME scripted counter, the tree.c:3497-3501 note's
-// rcu_state-vs-root-rnp distinction collapsed — recorded), the
-// `exp` leg from the always-zero expedited_sequence; (4) extract the
-// DONE segment and invoke in list order. Returns the invoked count.
-// Consequence (faithful): a callback enqueued between steps is
-// invoked at the SECOND step after its enqueue (accelerate stamps
-// snap(clock) = clock + GP boundary; the next advance completes it).
-// ---------------------------------------------------------------------------
-
-/// The scripted grace-period step (the section header).
+/// Drive one BSP grace period and drain its ready callbacks. The
+/// reported sequence is an observation, never a source of progress.
 ///
 /// # Safety
-///
-/// The environment globals' single-threaded discipline + the
-/// pending-callback chain's validity (the invariant every xa_node_free
-/// call maintains).
+/// The caller serializes the node cache and upholds the callback chain
+/// lifetime contract until the last invocation.
 pub unsafe fn xa_gp_step(gp_seq: &mut u64) -> u64 {
-    *gp_seq = gp_seq.wrapping_add(rcu::RCU_SEQ_GP);
-    let rdp = rcu_data_this_cpu();
-    rdp.cblist.advance(&rcu::GpPollState {
-        root_gp_seq: *gp_seq,
-        expedited_sequence: 0,
-    });
-    // The rcu_accelerate_cbs leg (tree.c:1163): gs from
-    // get_state_synchronize_rcu_full — the model's norm snapshot is
-    // rcu_seq_snap of the scripted clock; the expedited counter is
-    // the constant 0, so its snap is the constant too.
-    let gs = rcu::RcuGpSeq {
-        norm: rcu::rcu_seq_snap(*gp_seq),
-        exp: rcu::rcu_seq_snap(0),
-    };
-    rdp.cblist.accelerate(&gs);
-    let mut cbs = rcu::RcuCblist {
-        head: core::ptr::null_mut(),
-        tail: core::ptr::null_mut(),
-        len: 0,
-    };
-    cbs.tail = &raw mut cbs.head;
-    rdp.cblist.extract_done_cbs(&mut cbs);
-    // The invoke loop (tree.c:2638-2660): the drain is UNLIMITED at
-    // this phase (no softirq budget/time breaks — the seam; the C
-    // harness's batch drains the extracted list identically). The
-    // WRITE_ONCE(rhp->func, 0L) before the call (tree.c:2655) is
-    // mirrored (a double-invoked head would NULL-deref — faithful).
-    let mut invoked: u64 = 0;
-    loop {
-        let head = cbs.dequeue();
-        if head.is_null() {
-            break;
-        }
-        let f = (*head)
-            .func
-            .expect("the scripted batch: every queued cb has a func");
-        (*head).func = None;
-        f(head);
-        invoked += 1;
+    if !task::poll_grace_period(&mut GP_WAIT.borrow()) {
+        return 0;
     }
-    // The tail (tree.c:2690-2692): requeue any uninvoked remainder
-    // (the full drain leaves rcl empty — the guard returns) and
-    // subtract the invoked count from the pending total.
-    rdp.cblist.insert_done_cbs(&mut cbs);
-    rdp.cblist.add_len(-(invoked as i64));
-    invoked
+    let mut gp = gp_state();
+    *gp_seq = gp.node.gp_seq;
+    let mut cpu = rcu_data_this_cpu();
+    let before = cpu.n_cbs_invoked;
+    while cpu.cblist.ready_cbs() {
+        gp.si_pending = false;
+        gp.rcu_core(&mut cpu, &mut *task::current());
+    }
+    cpu.n_cbs_invoked - before
 }

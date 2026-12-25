@@ -9,9 +9,7 @@ verifier compares (tools/tests/context.py observations(): one object
 per input, exactly {"input","internal","external"}, internal.path =
 the ordered measured records INCLUDING the failed transitions).
 
-The X record (M-B.25 reclaim) is the grace-period ADVANCE echo: the
-dispatched-count snapshot (the queue survivors are the NEXT batch —
-the scenario's final W records are their witness).
+X reports dispatched callbacks or -1 for a blocked wait. W identifies survivors.
 
 The INPUT is the scenario identity (the S record name + family from
 the corpus file); the dump blocks appear in corpus order (K Q-records
@@ -142,7 +140,28 @@ def op_record(line):
         # the dispatched-count snapshot echo (the queue behind it is
         # the next batch — the final W records carry its contents).
         n = int(tok[1])
+        if n == -1:
+            return {"rec": "op-X", "blocked": True}, {"op": "X", "blocked": True}
+        if n < 0:
+            raise ValueError(f"invalid dispatch count: {line!r}")
         return {"rec": "op-X", "dispatched": n}, {"op": "X", "dispatched": n}
+    if tok[0] == "s":  # M-B.38 flush — the kmem_cache_shrink driver:
+        # ret = the pin's "a node still holds slabs" leg; drained =
+        # the online cpus the has_pcs_used gate did NOT skip (the
+        # skip-decision witness, flush-recheck.md §4 P3).
+        name, ret, drained = tok[1], int(tok[2]), int(tok[3])
+        return ({"rec": "op-s", "cache": name, "ret": ret, "drained": drained},
+                {"op": "s", "cache": name, "ret": ret, "drained": drained})
+    if tok[0] == "r":  # M-B.38 flush — flush_all_rcu_sheaves: the
+        # rcu_barrier dispatched total across the barrier window
+        # (the following D record carries the post-barrier dpw).
+        n = int(tok[1])
+        return {"rec": "op-r", "dispatched": n}, {"op": "r", "dispatched": n}
+    if tok[0] == "o":  # M-B.38 flush — the mem-offline sweep echo
+        # (the callback's constant return; the state records carry
+        # the sweep).
+        ret = int(tok[1])
+        return {"rec": "op-o", "ret": ret}, {"op": "o", "ret": ret}
     raise ValueError(f"unknown op record: {line!r}")
 
 
@@ -157,10 +176,12 @@ def main():
     # op line seen after the previous block's state records.
     # M-B.37 adds the Y/M op echoes + the 4-token D state record
     # (op-stream letters; the 2-token D stays the cpuhp DEAD echo).
+    # M-B.38 adds the LOWERCASE s/r/o op echoes (the shrink/flush
+    # family — case-distinct from the S/W state records).
     blocks = [{"ops": [], "state": []} for _ in cases]
     k, seen_state = 0, False
     for ln in lines:
-        if ln[0] in "OZPUTDRXYM":
+        if ln[0] in "OZPUTDRXYMsro":
             if seen_state:
                 k += 1
                 seen_state = False
@@ -178,6 +199,8 @@ def main():
 
     with open(out_path, "w") as out:
         for (name, family), blk in zip(cases, blocks):
+            if sum(ln.startswith("Q ") for ln in blk["state"]) != 1:
+                raise ValueError(f"scenario {name}: missing or duplicate Q")
             events, external_ops = [], []
             for ln in blk["ops"]:
                 internal, external = op_record(ln)

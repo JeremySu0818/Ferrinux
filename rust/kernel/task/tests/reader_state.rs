@@ -10,6 +10,8 @@
 use rcu::reader;
 use task::{RcuSpecialBits, Task};
 
+static GP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// P1 + P2: the exit decrement is UNCONDITIONAL (no clamp — an
 /// unbalanced unlock goes NEGATIVE), the state is PER-TASK, and the
 /// increment/decrement are plain READ-modify-WRITE legs (locking
@@ -71,6 +73,7 @@ fn union_views_are_little_endian_bytes() {
 /// silently dropped either leg fails one half.
 #[test]
 fn outermost_unlock_runs_the_live_irqrestore_legs() {
+    let _guard = GP.lock().unwrap_or_else(|e| e.into_inner());
     let mut t = Task::new();
     // (a) word ZERO: reached but early-out (the guard is the pin's
     // `if (.s)` — NOT every outermost unlock).
@@ -102,6 +105,7 @@ fn outermost_unlock_runs_the_live_irqrestore_legs() {
 #[test]
 #[should_panic(expected = "blocked bit with NULL rcu_blocked_node")]
 fn blocked_bit_without_blocked_node_fails_loud() {
+    let _guard = GP.lock().unwrap_or_else(|e| e.into_inner());
     let mut t = Task::new();
     reader::rcu_read_lock(&mut t);
     t.special_set(1);
@@ -126,6 +130,7 @@ fn outermost_unlock_with_clean_word_is_silent() {
 /// functions on threads; all global use lives here).
 #[test]
 fn global_pool_boot_and_current_reader() {
+    let _guard = GP.lock().unwrap_or_else(|e| e.into_inner());
     task::boot_task_pool(2);
     assert_eq!(task::nr_tasks(), 2);
     assert_eq!(task::cur_id(), 0);

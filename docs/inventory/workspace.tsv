@@ -34,6 +34,7 @@ init	rust/kernel/init/Cargo.toml	yes	1
 input	rust/drivers/input/Cargo.toml	yes	3
 irq-core	rust/kernel/irq/core/Cargo.toml	yes	1
 irq-matrix	rust/kernel/irq/matrix/Cargo.toml	yes	3
+irq-work	rust/kernel/irq_work/Cargo.toml	yes	0
 kernel-exit	rust/kernel/exit/Cargo.toml	yes	1
 kernel-firmware	rust/kernel/firmware/Cargo.toml	yes	1
 kernel-syscall	rust/kernel/syscall/Cargo.toml	yes	1
@@ -50,15 +51,16 @@ percpu	rust/mm/percpu/Cargo.toml	yes	2
 pnp	rust/drivers/pnp/Cargo.toml	yes	1
 printk	rust/kernel/printk/Cargo.toml	yes	2
 rbtree	rust/lib/rbtree/Cargo.toml	yes	2
-rcu	rust/kernel/rcu/Cargo.toml	yes	3
+rcu	rust/kernel/rcu/Cargo.toml	yes	6
 resource	rust/kernel/resource/Cargo.toml	yes	8
 rtc-core	rust/drivers/rtc/Cargo.toml	yes	1
 security-keys	rust/security/keys/Cargo.toml	yes	1
 shrinker	rust/mm/shrinker/Cargo.toml	yes	3
-slub	rust/mm/slub/Cargo.toml	yes	22
+slub	rust/mm/slub/Cargo.toml	yes	23
 softirq	rust/kernel/softirq/Cargo.toml	yes	1
 sound-core	rust/sound/core/Cargo.toml	yes	1
 spinlock	rust/kernel/locking/spinlock/Cargo.toml	yes	5
+task	rust/kernel/task/Cargo.toml	yes	2
 tick	rust/kernel/time/tick/Cargo.toml	yes	1
 time-timer	rust/kernel/time/timer/Cargo.toml	yes	4
 timekeeping	rust/kernel/time/timekeeping/Cargo.toml	yes	1
