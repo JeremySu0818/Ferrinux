@@ -83,6 +83,17 @@ pub const RCU_GP_IDLE: i32 = 0;
 pub const RCU_GP_ONOFF: i32 = 3;
 /// `RCU_GP_INIT` (:453) — the QS-mask-init state.
 pub const RCU_GP_INIT: i32 = 4;
+/// `RCU_GP_WAIT_FQS` (:455) — waiting for FQS time.
+pub const RCU_GP_WAIT_FQS: i32 = 5;
+/// `RCU_GP_DOING_FQS` (:456) — the FQS wait completed.
+pub const RCU_GP_DOING_FQS: i32 = 6;
+
+/// The context_tracking rcu-watching bit
+/// (include/linux/context_tracking_state.h:66 `CT_RCU_WATCHING`
+/// `BIT(CT_RCU_WATCHING_START)`) — the harness/interpreter env
+/// encoding is bit 0 (only `rcu_watching_snap_in_eqs`'s bit test and
+/// the `!=` comparisons observe the counter; design §7 G-4a).
+pub const CT_RCU_WATCHING: i32 = 1;
 
 /// `ULONG_CMP_LT` (include/linux/minmax.h): the wrapping signed
 /// difference test the baseline's gp_seq arithmetic relies on.
@@ -139,6 +150,9 @@ pub struct RcuNode {
     /// `cbovldmask` (tree.h:73) — always 0 (check_cb_ovld's
     /// qovld_calc <= 0 early return never raises it).
     pub cbovldmask: u64,
+    /// `ffmask` (tree.h:76) — the recheck iw-leg mask; never set in
+    /// this geometry (the FQS slice, G-4a).
+    pub ffmask: u64,
     /// `grpmask` (tree.h:75-76): this node's bit in its parent's
     /// qsmask. 0 in the single-node geometry (its only readers are
     /// the parent-walk legs, which exit before use).
@@ -164,6 +178,7 @@ impl RcuNode {
             qsmaskinit: 0,
             qsmaskinitnext: 0,
             cbovldmask: 0,
+            ffmask: 0,
             grpmask: 0,
             level: 0,
             wait_blkd_tasks: false,
@@ -228,6 +243,10 @@ pub struct RcuState {
     pub jiffies_resched: u64,
     /// `n_force_qs_gpstart` (tree.h:410).
     pub n_force_qs_gpstart: u64,
+    /// `cbovld` (tree.h:407) — the force_qs_rnp overload shuffle.
+    pub cbovld: bool,
+    /// `cbovldnext` (tree.h:408).
+    pub cbovldnext: bool,
 }
 
 impl RcuState {
@@ -255,6 +274,8 @@ impl RcuState {
             nr_fqs_jiffies_stall: 0,
             jiffies_resched: 0,
             n_force_qs_gpstart: 0,
+            cbovld: false,
+            cbovldnext: false,
         }
     }
 }
@@ -267,8 +288,6 @@ impl RcuState {
 /// exit 3; the Rust interpreter asserts).
 #[derive(Clone, Copy, Default)]
 pub struct SeamCounters {
-    /// `rcu_force_quiescent_state` (the FQS forcing slice).
-    pub fqs: i64,
     /// `start_poll_synchronize_rcu` (unreachable with an empty sr
     /// pool).
     pub poll_new: i64,
@@ -277,16 +296,30 @@ pub struct SeamCounters {
     /// `dump_blkd_tasks` (tree_stall diagnostics — unreachable with
     /// the empty blkd list).
     pub dump_blkd: i64,
+    /// `resched_cpu` (the force_qs_rnp rsmask leg — unreachable with
+    /// tick_nohz_full_cpu=false, cbovld=false and the jiffies 0 /
+    /// jtsq 0 / jiffies_resched-ahead age legs inert).
+    pub resched: i64,
+    /// `irq_work_queue_on` (the recheck iw leg — `ffmask` is never
+    /// set).
+    pub irq_work: i64,
+    /// `rcu_initiate_boost` (the qsmask==0 blocked-readers leg —
+    /// empty blkd_tasks).
+    pub boost: i64,
 }
 
 impl SeamCounters {
     /// The all-quiet constant (const-constructible —
     /// [`Machine::new`] is `const` for the payload's env globals).
+    /// G-4a retired `fqs` (rcu_force_quiescent_state is the REAL
+    /// body since M-B.27).
     pub const ZERO: Self = Self {
-        fqs: 0,
         poll_new: 0,
         invoke_core: 0,
         dump_blkd: 0,
+        resched: 0,
+        irq_work: 0,
+        boost: 0,
     };
 }
 
@@ -317,6 +350,14 @@ pub const WARN_SITE_SEQ_END_POLL: u32 = 11;
 /// `rcu_preempt_check_blocked_tasks`'s `WARN_ON_ONCE(rnp->qsmask)`
 /// (tree_plugin.h:826).
 pub const WARN_SITE_CHECKBLK_QSMASK: u32 = 12;
+/// `rcu_watching_snap_stopped_since`'s
+/// `WARN_ON_ONCE(rcu_watching_snap_in_eqs(snap))` (tree.c:322).
+pub const WARN_SITE_STOPPED_SINCE_EQS: u32 = 13;
+/// `rcu_watching_snap_recheck`'s `WARN_ON_ONCE(!rcu_rdp_cpu_online)`
+/// (tree.c:893).
+pub const WARN_SITE_RECHECK_OFFLINE: u32 = 14;
+/// `rcu_gp_fqs`'s `WARN_ON_ONCE(nr_fqs > 3)` (tree.c:2062).
+pub const WARN_SITE_GP_FQS_NR: u32 = 15;
 
 /// The grace-period machine: `rcu_state` + the single `rcu_node` +
 /// the environment constants + the seam counters. The per-CPU GP
@@ -1109,7 +1150,9 @@ impl Machine {
             if self.state.n_force_qs == rdp.n_force_qs_snap
                 && !core::ptr::eq(rdp.cblist.first_pend_cb() as *const _, head as *const _)
             {
-                self.seams.fqs += 1; // rcu_force_quiescent_state
+                // The REAL rcu_force_quiescent_state since G-4a (the
+                // G-1 fail-loud seam retired).
+                self.force_quiescent_state();
             }
             rdp.n_force_qs_snap = self.state.n_force_qs;
             rdp.qlen_last_fqs_check = rdp.cblist.n_cbs();
@@ -1132,6 +1175,195 @@ impl Machine {
     #[allow(dead_code)]
     fn invoke_rcu_core(&mut self) {
         self.seams.invoke_core += 1;
+    }
+
+    // ---- G-4a FQS forcing (design rcu-grace-slice.md §7) ----
+
+    /// `time_after` (include/linux/jiffies.h): `a` is after `b` iff
+    /// the wrapping difference `(long)b - (long)a` is negative (the
+    /// harness's macro, identical semantics).
+    fn time_after(a: u64, b: u64) -> bool {
+        (b.wrapping_sub(a) as i64) < 0
+    }
+
+    /// `rcu_watching_snap_in_eqs` (tree.c:294-297) with the
+    /// CT_RCU_WATCHING env encoding (bit 0).
+    fn watching_snap_in_eqs(snap: i32) -> bool {
+        snap & CT_RCU_WATCHING == 0
+    }
+
+    /// tree.c's static `rcu_rdp_cpu_online` through the
+    /// rcu.h:470-473 !RCU_BOOST `rcu_rnp_online_cpus` (≡
+    /// qsmaskinitnext).
+    fn rdp_cpu_online(&self, rdp: &RcuData) -> bool {
+        rdp.grpmask & self.node.qsmaskinitnext != 0
+    }
+
+    /// `rcu_watching_snap_stopped_since` (tree.c:312-326).
+    /// `ct_now` is the `ct_rcu_watching_cpu_acquire(rdp->cpu)` read
+    /// (the context_tracking env counter array: harness
+    /// g_ct_watching, interpreter Runner.ct).
+    fn watching_snap_stopped_since(&mut self, snap: i32, ct_now: i32) -> bool {
+        if Self::watching_snap_in_eqs(snap) {
+            self.warn_once(WARN_SITE_STOPPED_SINCE_EQS);
+            return true;
+        }
+        snap != ct_now
+    }
+
+    /// `rcu_watching_snap_save` (tree.c:820-840): 1 credits the
+    /// implicit quiescent state (extended quiescent at the snapshot;
+    /// trace_rcu_fqs "dti" is an observation hook).
+    fn watching_snap_save(&mut self, rdp: &mut RcuData, ct_now: i32) -> i32 {
+        rdp.watching_snap = ct_now;
+        if Self::watching_snap_in_eqs(rdp.watching_snap) {
+            let seq = self.node.gp_seq;
+            self.gpnum_ovf(rdp, seq);
+            return 1;
+        }
+        0
+    }
+
+    /// `rcu_watching_snap_recheck` (tree.c:856-986). The age legs
+    /// mirror verbatim with the recorded env constants —
+    /// `jiffies_to_sched_qs` boots 0 (tree.c:451;
+    /// adjust_jiffies_till_sched_qs never runs here) and
+    /// `tick_nohz_full_cpu ≡ false`, so the resched_cpu legs are
+    /// inert with a live record_gp_stall_check_time; the
+    /// stall-cputime snap is gated by rcu_cpu_stall_cputime ≡ false.
+    fn watching_snap_recheck(&mut self, rdp: &mut RcuData, ct_now: i32) -> i32 {
+        if self.watching_snap_stopped_since(rdp.watching_snap, ct_now) {
+            let seq = self.node.gp_seq;
+            self.gpnum_ovf(rdp, seq);
+            return 1;
+        }
+        if !self.rdp_cpu_online(rdp) {
+            // WARN_ON_ONCE + the pr_info diagnostic walk (the
+            // harness's pr_* no-ops), then "break things loose
+            // after complaining".
+            self.warn_once(WARN_SITE_RECHECK_OFFLINE);
+            return 1;
+        }
+        let mut ret = 0i32;
+        let jtsq = 0u64; // jiffies_to_sched_qs (tree.c:451 boot 0)
+        if !rdp.rcu_need_heavy_qs
+            && (Self::time_after(JIFFIES, self.state.gp_start + jtsq * 2)
+                || Self::time_after(JIFFIES, self.state.jiffies_resched)
+                || self.state.cbovld)
+        {
+            rdp.rcu_need_heavy_qs = true;
+            rdp.rcu_urgent_qs = true; // the smp_store_release pair
+        } else if Self::time_after(JIFFIES, self.state.gp_start + jtsq) {
+            rdp.rcu_urgent_qs = true;
+        }
+        // The tick_nohz_full hammer: `tick_nohz_full_cpu(rdp->cpu)`
+        // is the harness env false — the leg's ret = -1 branch is
+        // unreachable (the resched seam records any sighting).
+        if Self::time_after(JIFFIES, self.state.jiffies_resched) {
+            if Self::time_after(JIFFIES, rdp.last_fqs_resched + jtsq) {
+                rdp.last_fqs_resched = JIFFIES;
+                ret = -1;
+            }
+            if !rdp.iw_pending
+                && rdp.iw_gp_seq != self.node.gp_seq
+                && self.node.ffmask & rdp.grpmask != 0
+            {
+                rdp.iw_pending = true;
+                rdp.iw_gp_seq = self.node.gp_seq;
+                self.seams.irq_work += 1; // irq_work_queue_on
+            }
+        }
+        ret
+    }
+
+    /// `force_qs_rnp` (tree.c:2765-2818). The C passes a scan-fn
+    /// pointer; `first` selects the frozen save/recheck pair.
+    /// `rdps` is the canonical per-CPU array (the C's
+    /// `per_cpu_ptr(&rcu_data, cpu)` — with the cpu-0-active driver
+    /// discipline the scan always sees the synced copies, the
+    /// interpreter's `rdp` IS canonical) and `ct` the
+    /// context_tracking counters.
+    fn force_qs_rnp(&mut self, first: bool, rdps: &mut [RcuData], ct: &[i32]) {
+        self.state.cbovld = self.state.cbovldnext;
+        self.state.cbovldnext = false;
+        // rcu_for_each_leaf_node — the single leaf (cond_resched and
+        // the lock pair are env no-ops):
+        self.state.cbovldnext |= self.node.cbovldmask != 0;
+        if self.node.qsmask == 0 {
+            if self.preempt_blocked_readers_cgp() {
+                self.seams.boost += 1; // rcu_initiate_boost
+            }
+            return; // the leaf's continue == the single-node end
+        }
+        let mut mask = 0u64;
+        let mut rsmask = 0u64;
+        for cpu in 0..rdps.len() {
+            // for_each_leaf_node_cpu_mask (grplo 0).
+            if self.node.qsmask & (1u64 << cpu) == 0 {
+                continue;
+            }
+            let ret = if first {
+                self.watching_snap_save(&mut rdps[cpu], ct[cpu])
+            } else {
+                self.watching_snap_recheck(&mut rdps[cpu], ct[cpu])
+            };
+            if ret > 0 {
+                mask |= rdps[cpu].grpmask;
+                self.disable_urgency_upon_qs(&mut rdps[cpu]);
+            }
+            if ret < 0 {
+                rsmask |= rdps[cpu].grpmask;
+            }
+        }
+        if mask != 0 {
+            // "Idle/offline CPUs, report (releases the rnp lock)."
+            let gps = self.node.gp_seq;
+            self.report_qs_rnp(mask, gps);
+        }
+        // for_each_leaf_node_cpu_mask(rnp, cpu, rsmask)
+        // resched_cpu(cpu): one seam count per bit (fail-loud).
+        self.seams.resched += rsmask.count_ones() as i64;
+    }
+
+    /// `rcu_gp_fqs` (tree.c:2055-2086): one round of
+    /// quiescent-state forcing.
+    pub fn gp_fqs(&mut self, first_time: bool, rdps: &mut [RcuData], ct: &[i32]) {
+        let mut nr_fqs = self.state.nr_fqs_jiffies_stall;
+        self.state.gp_activity = JIFFIES;
+        self.state.n_force_qs += 1;
+        if nr_fqs > 3 {
+            self.warn_once(WARN_SITE_GP_FQS_NR);
+        }
+        if nr_fqs != 0 {
+            if nr_fqs == 1 {
+                self.state.jiffies_stall = JIFFIES + TILL_STALL;
+            }
+            nr_fqs -= 1;
+            self.state.nr_fqs_jiffies_stall = nr_fqs;
+        }
+        self.force_qs_rnp(first_time, rdps, ct);
+        // "Clear flag to prevent immediate re-entry."
+        if self.state.gp_flags & RCU_GP_FLAG_FQS != 0 {
+            self.state.gp_flags &= !RCU_GP_FLAG_FQS;
+        }
+    }
+
+    /// `rcu_force_quiescent_state` (tree.c:2819-2854) — reached from
+    /// the call_rcu_core kick since G-4a (the fail-loud seam
+    /// retired). Single-node funnel: `raw_cpu_read(rcu_data.mynode)`
+    /// IS the root, one iteration, the env trylock always succeeds,
+    /// and the flag is re-tested under the (env) root lock —
+    /// single-threaded, so the two tests see the same value.
+    pub fn force_quiescent_state(&mut self) {
+        if !self.gp_in_progress() {
+            return;
+        }
+        if self.state.gp_flags & RCU_GP_FLAG_FQS != 0 {
+            return; // "someone beat us to it" (funnel ret too)
+        }
+        self.state.gp_flags |= RCU_GP_FLAG_FQS;
+        // rcu_gp_kthread_wake: gp_kthread ≡ NULL — the real body's
+        // `!t` early return (gp_wake_seq stays 0, the P column).
     }
 }
 

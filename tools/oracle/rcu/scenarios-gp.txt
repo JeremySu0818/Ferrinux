@@ -197,3 +197,94 @@ Q 0
 Q 0
 C
 # end
+
+# GRAMMAR additions (G-4a, design §7):
+#   F  one fqs_loop wake + FROZEN rcu_gp_fqs(first)/force_qs_rnp
+#      round; the loop's BREAK check is the C op's guard. The
+#      context_tracking counter of cpu c is scripted by:
+#   D <cpu> <val>  cpu c's rcu-watching counter := val (bit 0 =
+#      watching; 0/2/4... = extended quiescent state; boot 1).
+
+# scenario-gp gp-fqs-idle
+# CPUs 1-3 sit in EQS (D 0) while cpu0 (the kthread's cpu, already
+# reported at G) watches. PREDICTIONS: F scans qsmask 1110, saves
+# snaps 0 -> in_eqs credits ALL THREE via rcu_report_qs_rnp: qsmask
+# 0, nfqs 1, gp_state 6 (DOING_FQS), the FQS-flag clear inert (flag
+# was 0). rdp1-3 gp_seq STAY 0 (credits never note the rdp — the
+# key delta vs an impl that reports through the rdp or clears bits
+# early); watching_snap 0 ×3. C then cleans up (qsmask 0).
+W -10000
+E 0
+G
+D 1 0
+D 2 0
+D 3 0
+F
+C
+# end
+
+# scenario-gp gp-fqs-recheck
+# All watch at the SAVE pass; then cpu1 leaves AND returns to
+# watching (counter 1 -> 3, still ODD). PREDICTIONS: F#1 saves snaps
+# 1, NO credits (in_eqs false), qsmask 1110, nfqs 1; F#2 recheck:
+# stopped_since(1 != 3) credits cpu1 DESPITE the odd current value
+# (a "current-even" impl would diverge), qsmask 1100, nfqs 2; cpus
+# 2-3 (snap == current) stay. Then D 2 2 / D 3 2 and F#3 credits
+# both (qsmask 0, nfqs 3); C cleans up.
+W -10000
+E 0
+G
+F
+D 1 3
+F
+D 2 2
+D 3 2
+F
+C
+# end
+
+# scenario-gp gp-fqs-watch
+# cpu1-3 never leave the kernel (counter stays 1). PREDICTIONS: F#1
+# saves, F#2/#3 recheck never credit (snap == current; the
+# age/urgent legs inert at jiffies 0, cbovld false,
+# tick_nohz_full false) -> qsmask STAYS 1110 through all three F's
+# (nfqs 3), the C op is GATED (echoes 0, the kthread keeps waiting);
+# only the Q pairs open the cleanup gate.
+W -10000
+E 0
+G
+F
+F
+F
+C
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+# end
+
+# scenario-gp gp-kick-fqs
+# The PRODUCTION FQS trigger: mid-GP, a second enqueue over the kick
+# guard (re-armed W) takes the frozen call_rcu_core ELSE branch:
+# first_pend_cb (cb0) != head (cb1) -> the now-REAL
+# rcu_force_quiescent_state -> gp_flags |= 0x2 (P-visible). PREDICTIONS:
+# gp_flags 0 after G, 2 after the second E, F runs the scan (no
+# credits — all watch) and CLEARS the FQS flag (back to 0), nfqs 1;
+# then the Q pairs + C. A stub-fqs impl loses the 2 (and the clear).
+W -10000
+E 0
+G
+W -10000
+E 1
+F
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+# end

@@ -1,0 +1,78 @@
+M-B.27 FQS forcing + watching-snap differential evidence (2026-12-25T01:57Z, HEAD 8105dcc + this unit)
+
+== scope (G-4a of docs/design/rcu-grace-slice.md §7) ==
+Seven frozen fragments added to the C harness (tools/oracle/rcu,
+regenerated from pin d88db0af): rcu_watching_snap_in_eqs (tree.c:294),
+rcu_watching_snap_stopped_since (tree.c:312), rcu_watching_snap_save
+(tree.c:820), rcu_watching_snap_recheck (tree.c:856), rcu_gp_fqs
+(tree.c:2055), force_qs_rnp (tree.c:2765) and the REAL
+rcu_force_quiescent_state (tree.c:2819) — the g_fqs fail-loud seam
+retired, the call_rcu_core kick caller now reaches the frozen body
+(gp_flags |= RCU_GP_FLAG_FQS observable in the P record).
+New ops: F (one fqs_loop wake + one frozen rcu_gp_fqs round; driver-
+held loop-local first_gp_fqs + the fqs_loop post-wake
+gp_state<-RCU_GP_DOING_FQS write) and D <cpu> <val> (the
+context_tracking rcu-watching counter env, bit0 encoding, boot 1 =
+watching). RcuData gained iw_pending + watching_snap; RcuNode ffmask;
+RcuState cbovld/cbovldnext; new fail-loud seams resched_cpu,
+irq_work_queue_on, rcu_initiate_boost (all silent in every run). The
+P record gained per-cpu watching_snap + ct columns and the tail seam
+column became nfqs = state.n_force_qs. gp.rs mirrors all of it
+(rust/kernel/rcu/src/gp.rs:1191-1370).
+
+== run.sh dual-corpus (frozen fragments regenerated from the pin) ==
+== generate (frozen fragments + corpora from the pinned tree) ==
+generated 79 fragments, 23 scenarios, 2892 ops -> /home/jeremy/ferrinux/tools/oracle/rcu/out
+== compile (frozen fragments + harness) ==
+DIFF-PASS[corpus]: 5832 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-gp]: 553 dump lines identical (x8 repeats, +176 from the 4 new GP scenarios)
+
+== new scenarios: recorded predictions vs frozen-C output (all confirmed) ==
+gp-fqs-idle (cpus 1-3 in EQS at the SAVE pass):
+  G: qsmask 14 flags 0 state 4; F: qsmask 14->0 (in_eqs credits all
+  THREE via force_qs_rnp->rcu_report_qs_rnp), n_force_qs 1, state 6,
+  flags 0 (the clear leg inert on entry-flag 0 AND after the final
+  report sets 0x2 — same rcu_gp_fqs round), watching_snap 0 x3, the
+  credited rdps' gp_seq STAY 0 (credits never note the rdp); C cleans.
+gp-fqs-recheck (all watch at save; cpus then progress):
+  F#1 snaps 1, NO credits, qsmask 14, nfqs 1; D 1 3 (counter 1->3,
+  still ODD); F#2 stopped_since(1 != 3) credits cpu1 DESPITE the odd
+  current value: qsmask 14->12, nfqs 2; D 2 2 / D 3 2; F#3 credits
+  cpus 2-3: qsmask 0, nfqs 3; C cleans.
+gp-fqs-watch (counters never move):
+  save + 2 rechecks credit NOTHING (age/urgent legs inert at jiffies
+  0, jiffies_to_sched_qs 0, tick_nohz_full false, cbovld false);
+  qsmask STAYS 14 through all three F (nfqs 3); the C op is GATED
+  (O ret 0, cleanup state unchanged); the six Q pairs open the gate
+  (final Q sets flags 0x2 via the root-complete leg) and C cleans.
+gp-kick-fqs (the production FQS trigger):
+  flags 0 after G; second enqueue over the re-armed kick guard
+  (first_pend_cb cb0 != head cb1) -> the real rcu_force_quiescent_-
+  state: flags 0->2 (P-visible); F scans (all watch, no credits) and
+  CLEARS the FQS flag (back to 0), nfqs 1; Q pairs + C (flags end 1:
+  the INIT re-arm with cbs still pending — both sides identical).
+
+== mutation probes (Rust gp.rs only; each reverted byte-identical) ==
+M1 watching_snap_in_eqs parity flip (== 0 -> != 0): corpus-gp diff
+   68 lines; first divergence gp-fqs-idle F (qsmask stays 14 — the
+   EQS cpus never saved-credited; the C op then gated ret 0).
+M2 watching_snap_stopped_since comparison -> always false: corpus-gp
+   diff 12 lines; first divergence gp-fqs-recheck F#2 (qsmask stays
+   14 — the 1->3 progressed ODD watcher never credited).
+M3 drop the rcu_gp_fqs FQS-flag clear leg: corpus-gp diff 16 lines;
+   first divergence gp-fqs-idle F (gp_flags stays 0x2 — the
+   root-complete report leg inside the same round makes the clear
+   observable; gp-kick-fqs diverges likewise).
+Legacy corpus DIFF-PASS[corpus] 5832 in every probe (the legs are F/kick
+only); gp.rs restored byte-identical after each revert (cmp).
+
+== unit tests (rust/kernel/rcu/tests/gp_tests.rs, 4 new) ==
+fqs_save_credits_eqs_cpus_without_noting_rdrs,
+fqs_recheck_credits_a_progressed_odd_watcher,
+fqs_watchers_never_credited_gate_stays_closed,
+fqs_kick_sets_the_flag_and_gp_fqs_clears_it:
+  test result: ok. 7 passed (lib) / 11 passed (gp_tests) / 1 passed /
+  12 passed (oracle_dump corpus) — 31 crate host tests total.
+Workspace: 1774 tests pass (1770 + 4). cargo fmt --check and
+--all-targets clippy clean for rcu + xarray (the cross-crate
+Machine/SeamCounters consumer).

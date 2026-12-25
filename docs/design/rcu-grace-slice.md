@@ -182,12 +182,55 @@ the recorded observable of the seam replacement) and gain P records.
   GP completion via `gp_tasks`; a callback enqueued inside the reader
   joins the NEXT GP; `rcu_preempt_check_blocked_tasks` +
   `wait_blkd_tasks` transitions.
-- G-4: `rcu_gp_fqs`/`force_qs_rnp`/dynticks watching (timers) and the
-  `rcu_pending`/`rcu_core`/`rcu_do_batch` invoke integration; then the
-  consumer rechecks (slub RcuQueue on top of the machine? — the
-  reclaim/discard cycle closure reviews that binding), xarray
-  `call_rcu` end-to-end, and the `grace` row closes with its cycle
-  partners (`reclaim`, `discard`).
+- G-4a (M-B.27): the FQS forcing scan — frozen
+  `rcu_gp_fqs`/`force_qs_rnp`/`rcu_watching_snap_save`/
+  `rcu_watching_snap_recheck`/`rcu_watching_snap_in_eqs`/
+  `rcu_watching_snap_stopped_since`/`rcu_disable_urgency_upon_qs` and
+  the FROZEN `rcu_force_quiescent_state` replacing the g_fqs
+  fail-loud seam (its call_rcu_core caller goes live). Config reality
+  from the pin: `jiffies_till_first/next_fqs = ULONG_MAX`
+  (tree.c:435-436, !RCU_STRICT) — the fqs TIMEOUT can never fire; the
+  only natural FQS request is the call_rcu_core kick →
+  rcu_force_quiescent_state → gp_flags |= RCU_GP_FLAG_FQS
+  (tree.h:446, observable in the P gp_flags column). The kthread's
+  fqs_loop is the scripted `F <none>` op (one wake + rcu_gp_fqs
+  round; gp_state ← RCU_GP_DOING_FQS per fqs_loop's post-wake write;
+  the loop-local first_gp_fqs is machine state reset at successful
+  gp_init; the loop's break check IS the `C` op's frozen
+  fqs_check_wake guard). The ct rcu-watching counter (v7
+  context_tracking, include/linux/context_tracking_state.h:66
+  CT_RCU_WATCHING=BIT(CT_RCU_WATCHING_START) — the harness env
+  encoding is bit0) is the env array g_ct_watching[] (Rust:
+  interpreter-held [i32; NUM_CPUS]), boot 1 = watching-kernel (the
+  rcu_is_watching() = true premise); scripted by `D <cpu> <val>`.
+  resched_cpu (rsmask) and irq_work_queue_on (iw leg) are new
+  fail-loud seams (tick_nohz_full_cpu=false, cbovld=false, jiffies 0
+  ⇒ rsmask empty; ffmask never set ⇒ iw leg inert). The P fqs-seam
+  column becomes `nfqs` (state.n_force_qs). Observability boundary
+  (recorded): the recheck age legs never SET `rcu_urgent_qs`/
+  `rcu_need_heavy_qs` (jtsq 0, time_after(0, 0) false) and the iw leg
+  never sets `iw_pending` (ffmask 0), so the credit-path
+  `rcu_disable_urgency_upon_qs` clears are value no-ops here — that
+  method is the G-1-frozen mirror shared with rcu_report_qs_rdp
+  (source-audited in BOTH force_qs_rnp and report paths, corpus-
+  silent by configuration, not by omission). Predictions (recorded
+  before running): gp-fqs-idle — F#1 credits the three EQS cpus,
+  qsmask 1111→0001 by F (their rdp P columns stay at post-G values,
+  never Q-reported; gp-basic's 1111→... note-path absent), n_force_qs
+  1; gp-fqs-recheck — cpu1 watching at save (no credit, qsmask
+  keeps 0002), D 1 2 then F#2 credits via stopped_since (snap 1 !=
+  2), n_force_qs 2; gp-fqs-watch — a cpu whose counter never changes
+  is NEVER credited (both F passes inert, `C` gated ret 0) until its
+  Q pair lands (the age/urgent legs inert at jiffies 0);
+  gp-kick-fqs — a synthetic-guard kick mid-GP sets gp_flags bit 0x2
+  (P-visible), the first F clears it (rcu_gp_fqs' clear leg) and
+  n_force_qs becomes 1.
+- G-4b (remaining): `rcu_pending`/`rcu_core`/`rcu_do_batch` invoke
+  integration on the machine; then the consumer rechecks (slub
+  RcuQueue on top of the machine — the reclaim/discard cycle closure
+  reviews that binding), xarray `call_rcu` end-to-end with the real
+  GP machine driving xa_node_free batches, and the `grace` row
+  closes with its cycle partners (`reclaim`, `discard`).
 
 ## 8. Rust mirror placement
 

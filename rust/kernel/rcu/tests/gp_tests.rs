@@ -248,3 +248,113 @@ fn seq_cmp_wraps_like_the_c_macros() {
     assert!(rcu_seq_started(4, 1));
     assert!(!rcu_seq_started(0, 1));
 }
+
+// ---- G-4a FQS forcing (design rcu-grace-slice.md §7) ----
+
+#[test]
+fn fqs_save_credits_eqs_cpus_without_noting_rdrs() {
+    // The corpus gp-fqs-idle mechanism: cpus 1-3 sit in EQS at the
+    // SAVE snapshot — in_eqs credits ALL THREE through
+    // rcu_report_qs_rnp. The credits never note the rdp (rdp gp_seq
+    // STAYS 0; the key delta vs an impl reporting through the rdp).
+    let mut b = boot();
+    let mut hreq = head();
+    request(&mut b, &mut hreq);
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    assert_eq!(b.gp.node.qsmask, 0b1110);
+    b.gp.gp_fqs(true, &mut b.rdp, &[1, 0, 0, 0]); // the D legs
+    assert_eq!(b.gp.node.qsmask, 0, "all three EQS cpus credited");
+    assert_eq!(b.gp.state.n_force_qs, 1);
+    assert_eq!(b.gp.state.gp_flags & RCU_GP_FLAG_FQS, 0, "clear inert");
+    for c in 1..NUM_CPUS {
+        assert_eq!(b.rdp[c].watching_snap, 0, "cpu{c} saved snap");
+        assert_eq!(b.rdp[c].gp_seq, 0, "credits never note the rdp");
+    }
+}
+
+#[test]
+fn fqs_recheck_credits_a_progressed_odd_watcher() {
+    // The corpus gp-fqs-recheck mechanism: the SAVE pass snapshots
+    // watchers (no credits); then cpu1's counter moves 1 -> 3 (still
+    // ODD). stopped_since tests snap != current — NOT parity — so
+    // cpu1 is credited DESPITE the odd current value (a
+    // "current-even" impl would diverge; the parity flip is the
+    // in_eqs mutation probe).
+    let mut b = boot();
+    let mut hreq = head();
+    request(&mut b, &mut hreq);
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    b.gp.gp_fqs(true, &mut b.rdp, &[1; NUM_CPUS]); // the SAVE pass
+    assert_eq!(
+        b.gp.node.qsmask, 0b1110,
+        "watchers are never saved-credited"
+    );
+    assert_eq!(b.gp.state.n_force_qs, 1);
+    for c in 1..NUM_CPUS {
+        assert_eq!(b.rdp[c].watching_snap, 1);
+    }
+    b.gp.gp_fqs(false, &mut b.rdp, &[1, 3, 1, 1]); // recheck
+    assert_eq!(b.gp.node.qsmask, 0b1100, "only the progressed cpu1");
+    assert_eq!(b.gp.state.n_force_qs, 2);
+    // Unchanged watchers (snap == current) stay uncredited.
+    b.gp.gp_fqs(false, &mut b.rdp, &[1; NUM_CPUS]);
+    assert_eq!(b.gp.node.qsmask, 0b1100);
+}
+
+#[test]
+fn fqs_watchers_never_credited_gate_stays_closed() {
+    // The corpus gp-fqs-watch mechanism: cpus 1-3 never leave the
+    // kernel. save + two rechecks credit nothing — the age/urgent
+    // legs are inert (jiffies 0, jiffies_to_sched_qs 0,
+    // time_after(0, 0) false, cbovld false) — and the fqs-loop EXIT
+    // gate (the C op) stays CLOSED (the kthread keeps waiting).
+    let mut b = boot();
+    let mut hreq = head();
+    request(&mut b, &mut hreq);
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    b.gp.gp_fqs(true, &mut b.rdp, &[1; NUM_CPUS]);
+    b.gp.gp_fqs(false, &mut b.rdp, &[1; NUM_CPUS]);
+    b.gp.gp_fqs(false, &mut b.rdp, &[1; NUM_CPUS]);
+    assert_eq!(b.gp.node.qsmask, 0b1110, "qsmask stays 1110 throughout");
+    assert_eq!(b.gp.state.n_force_qs, 3);
+    for c in 1..NUM_CPUS {
+        assert!(!b.rdp[c].rcu_urgent_qs, "age legs inert at jiffies 0");
+        assert!(!b.rdp[c].rcu_need_heavy_qs);
+        assert!(!b.rdp[c].iw_pending, "ffmask is never set");
+    }
+    assert_eq!(b.gp.seams.resched, 0);
+    assert_eq!(b.gp.seams.irq_work, 0);
+    assert!(
+        !bare_c(&mut b.gp, &mut b.rdp[0]),
+        "the C op is gated while cpus 1-3 are watched"
+    );
+    assert_eq!(b.gp.state.gp_state, RCU_GP_INIT, "cleanup never ran");
+}
+
+#[test]
+fn fqs_kick_sets_the_flag_and_gp_fqs_clears_it() {
+    // The corpus gp-kick-fqs mechanism — the PRODUCTION FQS
+    // trigger: mid-GP, a second enqueue over the re-armed kick
+    // guard takes call_rcu_core's ELSE branch (first_pend_cb !=
+    // head) -> the now-REAL rcu_force_quiescent_state sets
+    // gp_flags FQS; one gp_fqs round (all watch: no credits)
+    // clears it, nfqs 1. A stub-fqs impl loses the set (and the
+    // clear — dropping gp_fqs's tail is the mutation probe).
+    let mut b = boot();
+    let mut h0 = head();
+    let mut h1 = head();
+    request(&mut b, &mut h0);
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    assert_eq!(b.gp.state.gp_flags & RCU_GP_FLAG_FQS, 0, "G cleared INIT");
+    request(&mut b, &mut h1); // the kick -> the real body
+    assert_eq!(b.gp.state.gp_flags & RCU_GP_FLAG_FQS, RCU_GP_FLAG_FQS);
+    assert_eq!(b.gp.state.gp_wake_seq, 0, "rcu_gp_kthread_wake: !t");
+    b.gp.gp_fqs(true, &mut b.rdp, &[1; NUM_CPUS]);
+    assert_eq!(
+        b.gp.state.gp_flags & RCU_GP_FLAG_FQS,
+        0,
+        "gp_fqs clears the flag to prevent immediate re-entry"
+    );
+    assert_eq!(b.gp.state.n_force_qs, 1);
+    assert_eq!(b.gp.node.qsmask, 0b1110, "watchers are not saved-credited");
+}

@@ -201,9 +201,10 @@ pub const DEFAULT_MAX_RCU_BLIMIT: i64 = 10000;
 /// The `struct rcu_data` fields the enqueue path
 /// (`__call_rcu_common` + `call_rcu_core`, kernel/rcu/tree.c:
 /// 3059-3100/3150-3204) AND the grace-period machine (M-B.26 — the
-/// gp_seq/quiescence/GP-kick legs, tree.h:184-271) touch. The
-/// dynticks-watching fields belong to the FQS slice (design
-/// rcu-grace-slice.md §4), the boost/nocb/task fields to their
+/// gp_seq/quiescence/GP-kick legs, tree.h:184-271) touch, plus the
+/// G-4a FQS watching set (`watching_snap`, `iw_pending` — M-B.27;
+/// the context_tracking counter itself is env, design
+/// rcu-grace-slice.md §7), the boost/nocb/task fields to their
 /// config legs. Baseline placement: the per-cpu `rcu_data`
 /// (static-zero at this phase — the cblist's tails NULL-alias until
 /// the early-boot branch's `rcu_segcblist_init`, tree.c:3194-3197).
@@ -247,6 +248,13 @@ pub struct RcuData {
     /// `rcu_iw_gp_seq` (tree.h:271 region — the deferred_qs irq_work's
     /// GP stamp; boot value `gp_seq - 1`, tree.c:4349).
     pub iw_gp_seq: u64,
+    /// `rcu_iw_pending` (tree.h:268 region — the FQS recheck's iw-leg
+    /// one-outstanding flag, G-4a).
+    pub iw_pending: bool,
+    /// `watching_snap` (tree.h:221 — the G-4a FQS snapshot; the
+    /// context_tracking counter itself is env (the harness's
+    /// g_ct_watching / the interpreter's Runner.ct)).
+    pub watching_snap: i32,
     /// `ticks_this_gp` (tree_stall bookkeeping — zero_cpu_stall_ticks,
     /// tree_stall.h:217).
     pub ticks_this_gp: u64,
@@ -289,6 +297,8 @@ impl RcuData {
             mynode_is_root: false,
             grpmask: 0,
             iw_gp_seq: 0,
+            iw_pending: false,
+            watching_snap: 0,
             ticks_this_gp: 0,
             softirq_snap: 0,
             last_fqs_resched: 0,

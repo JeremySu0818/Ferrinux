@@ -271,6 +271,30 @@ FRAGMENTS = [
     ("check_quiescent", "backfunc",
      "rcu_check_quiescent_state(struct rcu_data *rdp)", 0, TREE_C,
      None, None),
+    # --- G-4a FQS forcing (design rcu-grace-slice.md §7): the
+    #     watching-snap pair + the scan + the now-REAL
+    #     rcu_force_quiescent_state (the g_fqs fail-loud seam retires
+    #     — the call_rcu_core kick caller reaches the real body).
+    ("watching_in_eqs", "func",
+     "static bool rcu_watching_snap_in_eqs(int snap)", 0, TREE_C, None,
+     "CT_RCU_WATCHING"),
+    ("watching_stopped_since", "func",
+     "static bool rcu_watching_snap_stopped_since(struct rcu_data *rdp, int snap)",
+     0, TREE_C, None, "ct_rcu_watching_cpu_acquire"),
+    ("watching_snap_save", "func",
+     "static int rcu_watching_snap_save(struct rcu_data *rdp)", 0,
+     TREE_C, None, "watching_snap"),
+    ("watching_snap_recheck", "func",
+     "static int rcu_watching_snap_recheck(struct rcu_data *rdp)", 0,
+     TREE_C, None, "rcu_need_heavy_qs"),
+    ("gp_fqs", "func", "static void rcu_gp_fqs(bool first_time)", 0,
+     TREE_C, None, "force_qs_rnp"),
+    ("force_qs_rnp", "func",
+     "static void force_qs_rnp(int (*f)(struct rcu_data *rdp))", 1,
+     TREE_C, None, "rcu_report_qs_rnp"),
+    ("force_quiescent_state", "func",
+     "void rcu_force_quiescent_state(void)", 0, TREE_C, None,
+     "RCU_GP_FLAG_FQS"),
     # --- tree_stall.h (CONFIG_RCU_STALL_COMMON=y — real bookkeeping).
     ("stall_check_time", "func",
      "static void record_gp_stall_check_time(void)", 0, TREE_STALL_H,

@@ -41,8 +41,9 @@
  *    (rcu_gpnum_ovf), last_sched_clock (the !PROVE_RCU dead write),
  *    softirq_snap/last_fqs_resched (zero_cpu_stall_ticks),
  *    rcu_urgent_qs/rcu_need_heavy_qs/rcu_forced_tick
- *    (rcu_disable_urgency_upon_qs); the dynticks watching fields
- *    belong to the FQS slice).
+ *    (rcu_disable_urgency_upon_qs); the watching-snap fields
+ *    (watching_snap tree.h:221, rcu_iw_pending/rcu_iw, snap_record,
+ *    cbovld/cbovldnext, ffmask, fqslock) are the G-4a FQS set).
  *  - struct rcu_node: the fields the frozen fragments name (tree.h
  *    order); the tree is the SINGLE-NODE geometry (4 possible CPUs
  *    under FANOUT 64 -> rcu_num_lvls 1, rcu_num_nodes 1 — the
@@ -72,16 +73,25 @@
  *    rcu-grace-slice.md §4): the corpus ops ARE the environment
  *    events — G is the kthread's reqwait wake calling the FROZEN
  *    rcu_gp_init; C is the fqs-loop exit (the FROZEN
- *    rcu_gp_fqs_check_wake plus its completion clauses; the timer-
- *    driven rcu_gp_fqs/force_qs_rnp scan is NOT modeled); Q <cpu> is
+ *    rcu_gp_fqs_check_wake plus its completion clauses); F is one
+ *    fqs_loop WAKE + the FROZEN rcu_gp_fqs/force_qs_rnp scan (the
+ *    swait timeout is the scripted op; gp_state <- RCU_GP_DOING_FQS
+ *    and the loop-local first_gp_fqs are modeled at the op, design
+ *    §7 G-4a); D <cpu> <val> scripts the context_tracking
+ *    rcu-watching counter (env encoding: bit 0 = watching);
+ *    rcu_force_quiescent_state is now the FROZEN body (the kick
+ *    seam retired — its gp_flags write is the P's bit 0x2); Q <cpu> is
  *    the tick-determined ("outside a read-side crit sect" — the
  *    scheduler's determination, the op's meaning) + FROZEN rcu_qs and
  *    the FROZEN rcu_core leg rcu_check_quiescent_state. The
  *    rcu_do_batch invoke leg is the slub-init oracle's (M-B.25);
  *    DONE segments are observed, never invoked, here.
- *  - Fail-loud seam counters (BAD at exit unless stated): g_fqs
- *    (rcu_force_quiescent_state — the dynticks FQS slice; the corpus
- *    never fires the kick guard with a GP in progress), g_nocb,
+ *  - Fail-loud seam counters (BAD at exit unless stated): g_resched
+ *    (resched_cpu, the force_qs_rnp rsmask leg — unreachable with
+ *    tick_nohz_full_cpu=false, cbovld=false and jiffies 0),
+ *    g_irq_work (irq_work_queue_on, the recheck iw leg — ffmask is
+ *    never set), g_boost (rcu_initiate_boost — empty blkd_tasks),
+ *    g_nocb,
  *    g_invoke_core, g_poll_new (start_poll_synchronize_rcu — the
  *    sr-pool-exhaustion leg, unreachable with an empty pool),
  *    g_sr_complete/g_sr_put/g_queue_work (the sr-normal completion
@@ -193,6 +203,7 @@ static inline void mem_dump_obj(void *obj) { (void)obj; }
 #define trace_rcu_callback(...) ((void)0)
 #define trace_rcu_segcb_stats(...) ((void)0)
 #define trace_rcu_grace_period(...) ((void)0)
+#define trace_rcu_fqs(...) ((void)0)
 #define trace_rcu_grace_period_init(...) ((void)0)
 #define trace_rcu_quiescent_state_report(...) ((void)0)
 #define trace_rcu_this_gp(...) ((void)0)
@@ -215,11 +226,52 @@ typedef struct { int counter; } atomic_t;
 	})
 
 static inline void jiffies_env_unused(void) {}
-#define jiffies (0UL)
+/* jiffies: a CONST VARIABLE (not a macro: the frozen recheck writes
+ * the member rdp->snap_record.jiffies, and a member named jiffies
+ * must not collide with the constant). */
+static const unsigned long jiffies = 0UL;
+/* jiffies.h wrap-safe comparisons (long-difference form). */
+#define time_after(a, b) ((long)(b) - (long)(a) < 0)
+#define time_before(a, b) time_after(b, a)
+static void pr_info(const char *fmt, ...) { (void)fmt; }
+/* tree.c:451 boot 0 (adjust_jiffies_till_sched_qs never runs in the
+ * frozen set) — the FQS recheck's age legs are inert at jiffies 0. */
+static ulong jiffies_to_sched_qs;
+/* tree.c's stall-cputime recorder: rcu_cpu_stall_cputime boots
+ * false; the branch still COMPILES in the frozen recheck, so the
+ * snap_record fields and the kcpustat/kstat readers exist (their
+ * values never reach a dump). */
+static bool rcu_cpu_stall_cputime;
+struct rcu_snap_record {
+	unsigned long cputime_irq;
+	unsigned long cputime_softirq;
+	unsigned long cputime_system;
+	unsigned long nr_hardirqs;
+	unsigned long nr_softirqs;
+	unsigned long nr_csw;
+	unsigned long jiffies;
+	unsigned long gp_seq;
+};
+enum { CPUTIME_IRQ, CPUTIME_SOFTIRQ, CPUTIME_SYSTEM };
+static unsigned long kcpustat_field(int which, int cpu)
+{
+	(void)which; (void)cpu; return 0;
+}
+static unsigned long kstat_cpu_irqs_sum(int cpu) { (void)cpu; return 0; }
+static unsigned long kstat_cpu_softirqs_sum(int cpu) { (void)cpu; return 0; }
+static unsigned long nr_context_switches_cpu(int cpu) { (void)cpu; return 0; }
 static inline unsigned long rcu_jiffies_till_stall_check(void) { return 21; }
 #define kstat_softirqs_cpu(v, c) (0UL)
 static inline void schedule_timeout_idle(unsigned long d) { (void)d; }
 static inline bool tick_nohz_full_cpu(int cpu) { (void)cpu; return false; }
+/* tree.c:842-845's guarded default (the guard itself lives OUTSIDE
+ * the frozen recheck fragment). */
+#ifndef arch_irq_stat_cpu
+#define arch_irq_stat_cpu(cpu) 0
+#endif
+/* rcu.h/tree.c env locks: the force_quiescent_state funnel. */
+#define raw_spin_trylock(l) ({ (void)(l); 1; })
+#define raw_spin_unlock(l) ((void)(l))
 static inline void tick_dep_clear_cpu(int c, int d) { (void)c; (void)d; }
 #define TICK_DEP_BIT_RCU 3 /* the env bit index (the value never
 			    * reaches a dump; timer.c's enum) */
@@ -311,6 +363,7 @@ struct llist_head { struct llist_node *first; };
 	for ((pos) = (node); (pos) && ((n) = (pos)->next, true); (pos) = (n))
 struct swait_queue_head { int unused; };
 struct work_struct { int unused; };
+struct irq_work { int unused; };
 struct workqueue_struct;
 #define sync_wq ((struct workqueue_struct *)0)
 /* include/linux/sched.h:790-798 (union rcu_special — the env copy,
@@ -443,6 +496,9 @@ struct rcu_node {
 	unsigned long rcu_gp_init_mask; /* :55 */
 	unsigned long qsmaskinit;  /* :56-59 */
 	unsigned long qsmaskinitnext; /* :60 */
+	unsigned long ffmask;      /* :76 (the FQS recheck iw-leg mask;
+				    * never set without a forward-progress
+				    * CPU — inert here) */
 	unsigned long cbovldmask;  /* :73 */
 	unsigned long grpmask;     /* :75-76 */
 	int grplo;                 /* :77 */
@@ -450,6 +506,8 @@ struct rcu_node {
 	u8 grpnum;                 /* :79 */
 	u8 level;                  /* :80 */
 	bool wait_blkd_tasks;      /* :81-84 */
+	int fqslock;               /* :128 (the FQS funnel lock; the
+				    * env locks always succeed) */
 	struct rcu_node *parent;   /* :85 */
 	struct list_head blkd_tasks; /* :86-89 — the static empty list */
 	struct list_head *gp_tasks;  /* :90-93 */
@@ -484,6 +542,8 @@ static struct rcu_state_env {
 	int nr_fqs_jiffies_stall;         /* :405 */
 	unsigned long jiffies_resched;    /* :409 */
 	unsigned long n_force_qs_gpstart; /* :410 */
+	bool cbovld;               /* :407 (the FQS scan's overload shuffle) */
+	bool cbovldnext;           /* :408 */
 	int ofl_lock;                     /* :415 (arch no-op) */
 	struct llist_head srs_next;       /* :421 — empty forever */
 	struct llist_node *srs_wait_tail; /* :422 */
@@ -534,6 +594,15 @@ struct rcu_data {
 	int cpu;                   /* the rdp identity (qs WARN) */
 	unsigned gpwrap_count;     /* tree.h:197 model */
 	unsigned long rcu_iw_gp_seq; /* the deferred_qs irq_work gp_seq */
+	bool rcu_iw_pending;       /* tree.h:268 (the FQS recheck iw leg) */
+	struct irq_work rcu_iw;    /* tree.h:267 (the queued item) */
+	int watching_snap;         /* tree.h:221 (the G-4a FQS snapshot) */
+	unsigned long rcu_onl_gp_seq;  /* tree.h (the recheck's offline
+					* WARN record — unreachable leg) */
+	short rcu_onl_gp_state;
+	unsigned long rcu_ofl_gp_seq;
+	short rcu_ofl_gp_state;
+	struct rcu_snap_record snap_record; /* tree.h (stall cputime) */
 	unsigned long ticks_this_gp; /* tree.h:201 (stall ticks) */
 	unsigned long softirq_snap; /* tree_stall bookkeeping */
 	unsigned long last_fqs_resched; /* tree_stall bookkeeping */
@@ -565,6 +634,7 @@ static int g_this_cpu; /* the acting CPU (the this_cpu_* seam) */
  * identity: they resolve directly against the active object, whose
  * name is rcu_data. */
 #define this_cpu_read(m) (m)
+#define raw_cpu_read(m) (m)
 #define this_cpu_write(m, v) ((m) = (v))
 #define __this_cpu_read(m) (m)
 #define __this_cpu_write(m, v) ((m) = (v))
@@ -604,13 +674,54 @@ static void load_active0(void)
 /* Fail-loud seam counters (the header's citations): these SUBSYSTEMS
  * are out of this increment (FQS forcing, expedited GPs, the sr-
  * normal completion machinery, stall diagnostics). */
-static int g_fqs, g_invoke_core, g_nocb, g_poll_new, g_sr_complete;
+static int g_invoke_core, g_nocb, g_poll_new, g_sr_complete;
 static int g_sr_put, g_queue_work, g_exp_report, g_dump_blkd;
+/* G-4a fail-loud legs: resched_cpu (the force_qs_rnp rsmask leg),
+ * irq_work_queue_on (the recheck iw leg) and rcu_initiate_boost (the
+ * qsmask==0 blocked-readers leg) — all unreachable under the pinned
+ * env constants (tick_nohz_full_cpu=false, cbovld=false, jiffies 0,
+ * ffmask=0, empty blkd_tasks). */
+static int g_resched, g_irq_work, g_boost;
+/* fqs_loop's loop-local first_gp_fqs (G-4a): true from the kthread's
+ * loop entry (a successful gp_init or a scenario reset) until the
+ * first round. */
+static bool g_first_fqs;
+/* The G-4a context_tracking rcu-watching counter
+ * (include/linux/context_tracking_state.h:66 CT_RCU_WATCHING
+ * BIT(CT_RCU_WATCHING_START) — the env encoding is bit 0: only the
+ * in_eqs bit test and the != comparisons ever observe it). Boot 1 =
+ * watching-kernel, the rcu_is_watching() = true premise; scripted
+ * by the D op. */
+#define CT_RCU_WATCHING 1
+static int g_ct_watching[NUM_CPUS];
+static inline int ct_rcu_watching_cpu_acquire(int cpu)
+{
+	return g_ct_watching[cpu];
+}
+/* rcu.h:470-473 (!RCU_BOOST rcu_rnp_online_cpus) + tree.c's static
+ * rcu_rdp_cpu_online (the FQS recheck's online test). */
+#define rcu_rnp_online_cpus(rnp) ((rnp)->qsmaskinitnext)
+static bool rcu_rdp_cpu_online(struct rcu_data *rdp)
+{
+	return !!(rdp->grpmask & rcu_rnp_online_cpus(rdp->mynode));
+}
+static void resched_cpu(int cpu) { (void)cpu; g_resched++; }
+static void irq_work_queue_on(struct irq_work *w, int cpu)
+{
+	(void)w; (void)cpu; g_irq_work++;
+}
+/* tree_plugin.h !RCU_BOOST rcu_initiate_boost (drops the lock the
+ * caller holds) — unreachable with the static-empty blkd_tasks. */
+static void rcu_initiate_boost(struct rcu_node *rnp,
+			       unsigned long flags)
+{
+	(void)flags; g_boost++;
+	raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
+}
 static int g_note_gp; /* note_gp_changes CALLS IN (the dump column —
 		       * the stub counter's semantics, kept via the
 		       * entry wrapper below) */
 static void invoke_rcu_core(void) { g_invoke_core++; }
-static void rcu_force_quiescent_state(void) { g_fqs++; }
 static void call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *head,
 			  unsigned long flags, bool lazy)
 {
@@ -710,6 +821,17 @@ static void note_gp_changes(struct rcu_data *rdp)
 #include "frag_check_quiescent.h"
 #include "frag_gp_init.h"
 #include "frag_gp_cleanup.h"
+/* --- G-4a FQS forcing (design rcu-grace-slice.md §7): the
+ *     watching-snap pair + scan need rcu_gpnum_ovf and the report
+ *     pair above; force_quiescent_state must precede the
+ *     call_rcu_core kick caller below. */
+#include "frag_watching_in_eqs.h"
+#include "frag_watching_stopped_since.h"
+#include "frag_watching_snap_save.h"
+#include "frag_watching_snap_recheck.h"
+#include "frag_force_qs_rnp.h"
+#include "frag_gp_fqs.h"
+#include "frag_force_quiescent_state.h"
 
 #include "frag_rcutree_enqueue.h"
 #include "frag_call_rcu_core.h"
@@ -741,9 +863,12 @@ static void zero_machines(void)
 		g_rcu_cpus[c].mynode = &rcu_state.node[0];
 	memset(pool, 0, sizeof(pool));
 	g_warn_count = 0;
-	g_note_gp = g_fqs = g_invoke_core = g_nocb = 0;
+	g_note_gp = g_invoke_core = g_nocb = 0;
 	g_poll_new = g_sr_complete = g_sr_put = g_queue_work = 0;
-	g_exp_report = g_dump_blkd = 0;
+	g_exp_report = g_dump_blkd = g_resched = g_irq_work = g_boost = 0;
+	for (int c = 0; c < NUM_CPUS; c++) /* watching-kernel premise */
+		g_ct_watching[c] = 1;
+	g_first_fqs = true;
 	g_caller_irqs = false;
 	g_this_cpu = 0;
 	qhimark = DEFAULT_RCU_QHIMARK;
@@ -890,12 +1015,15 @@ static void dump_machine(void)
 	for (int c = 0; c < NUM_CPUS; c++) /* the CANONICAL copies:
 		* the driver syncs the active object out before every
 		* dump */
-		printf(" %llu %llu %d %d",
+		printf(" %llu %llu %d %d %d %d",
 		       (unsigned long long)g_rcu_cpus[c].gp_seq,
 		       (unsigned long long)g_rcu_cpus[c].gp_seq_needed,
 		       g_rcu_cpus[c].core_needs_qs ? 1 : 0,
-		       (int)g_rcu_cpus[c].cpu_no_qs.s);
-	printf(" %d %d %d\n", g_fqs, g_poll_new, g_warn_count);
+		       (int)g_rcu_cpus[c].cpu_no_qs.s,
+		       g_rcu_cpus[c].watching_snap, g_ct_watching[c]);
+	printf(" %llu %d %d\n",
+	       (unsigned long long)rcu_state.n_force_qs, g_poll_new,
+	       g_warn_count);
 }
 
 int main(int argc, char **argv)
@@ -1001,6 +1129,32 @@ int main(int argc, char **argv)
 			 * kthread model runs on cpu 0 (activated
 			 * above) */
 			ret = rcu_gp_init() ? 1 : 0;
+			if (ret)
+				g_first_fqs = true; /* fqs_loop entry */
+		} else if (strcmp(op, "F") == 0) {
+			/* one fqs_loop wake + FQS round (G-4a, design
+			 * §7): the swait timeout is the environment;
+			 * the loop's post-wake gp_state write and the
+			 * loop-local first_gp_fqs are modeled here —
+			 * the loop's BREAK check is the C op's frozen
+			 * fqs_check_wake guard. The scan addresses the
+			 * canonical copies through per_cpu_ptr, so no
+			 * activation switch (as for G/C). */
+			if (!rcu_gp_in_progress()) {
+				fprintf(stderr, "F without a GP\n");
+				return 1;
+			}
+			WRITE_ONCE(rcu_state.gp_state, RCU_GP_DOING_FQS);
+			rcu_gp_fqs(g_first_fqs);
+			g_first_fqs = false;
+		} else if (strcmp(op, "D") == 0) {
+			/* the scripted context_tracking transition:
+			 * cpu a's rcu-watching counter := bb (G-4a) */
+			if (a < 0 || a >= NUM_CPUS) {
+				fprintf(stderr, "D cpu out of range\n");
+				return 1;
+			}
+			g_ct_watching[(int)a] = (int)bb;
 		} else if (strcmp(op, "Q") == 0) {
 			/* the tick + core quiescence leg (design §4) */
 			if (a < 0 || a >= NUM_CPUS) {
@@ -1029,13 +1183,15 @@ int main(int argc, char **argv)
 			g_invoke_core);
 		return 3;
 	}
-	if (g_fqs || g_poll_new || g_sr_complete || g_sr_put ||
+	if (g_poll_new || g_sr_complete || g_sr_put ||
 	    g_queue_work || g_exp_report || g_dump_blkd ||
+	    g_resched || g_irq_work || g_boost ||
 	    rcu_state.gp_wake_seq) {
 		fprintf(stderr,
-			"BAD: out-of-slice seams fired: fqs=%d poll=%d sr=%d/%d wq=%d exp=%d blkd=%d wakeseq=%llu\n",
-			g_fqs, g_poll_new, g_sr_complete, g_sr_put,
+			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d boost=%d wakeseq=%llu\n",
+			g_poll_new, g_sr_complete, g_sr_put,
 			g_queue_work, g_exp_report, g_dump_blkd,
+			g_resched, g_irq_work, g_boost,
 			(unsigned long long)rcu_state.gp_wake_seq);
 		return 3;
 	}

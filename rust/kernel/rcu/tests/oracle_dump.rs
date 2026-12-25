@@ -25,7 +25,7 @@
 //! asserted zero at the end (the C's exit-3 checks).
 
 use core::ptr;
-use rcu::gp::Machine;
+use rcu::gp::{self, Machine};
 use rcu::*;
 
 const NUM_CPUS: usize = 4; // the harness geometry (design §1)
@@ -79,6 +79,13 @@ struct Runner {
     /// The four CPUs' rdp (the C's per-cpu array; the enqueue-slice
     /// corpus drives cpu 0's cblist — `lst()`).
     rdp: [RcuData; NUM_CPUS],
+    /// The context_tracking rcu-watching counters (G-4a; the C
+    /// harness's g_ct_watching env array — boot 1 =
+    /// watching-kernel, scripted by the D op).
+    ct: [i32; NUM_CPUS],
+    /// fqs_loop's loop-local first_gp_fqs (the C's g_first_fqs):
+    /// true from a successful gp_init until the first FQS round.
+    first_fqs: bool,
     /// The grace-period machine (rcu_state + the single node + the
     /// seam counters + the GP warn sites).
     gp: Machine,
@@ -108,6 +115,8 @@ impl Runner {
                 RcuData::zeroed(),
                 RcuData::zeroed(),
             ],
+            ct: [1; NUM_CPUS],
+            first_fqs: true,
             gp: Machine::new(),
             out: core::mem::take(out),
             op_i: 0,
@@ -141,6 +150,8 @@ impl Runner {
             *r = RcuData::zeroed();
             r.mynode_is_root = true;
         }
+        self.ct = [1; NUM_CPUS];
+        self.first_fqs = true;
     }
 
     /// The GP scenario's BOOT model (design rcu-grace-slice.md §5;
@@ -161,6 +172,8 @@ impl Runner {
             r.iw_gp_seq = r.gp_seq.wrapping_sub(1);
             r.cblist.init();
         }
+        self.ct = [1; NUM_CPUS];
+        self.first_fqs = true;
     }
 
     fn bounds(&self, pool: &Pool, s: &SegCbList) -> [i64; 4] {
@@ -261,18 +274,23 @@ impl Runner {
             st.expedited_sequence,
             st.gp_wake_seq,
         ));
-        for r in self.rdp.iter() {
+        for (i, r) in self.rdp.iter().enumerate() {
             // union rcu_noqs.s = the norm byte | (exp byte << 8);
             // exp is pinned 0 (no expedited GP at this phase).
             let noqs = r.cpu_no_qs_norm as i32;
             self.out.push_str(&format!(
-                " {} {} {} {}",
-                r.gp_seq, r.gp_seq_needed, r.core_needs_qs as i32, noqs,
+                " {} {} {} {} {} {}",
+                r.gp_seq,
+                r.gp_seq_needed,
+                r.core_needs_qs as i32,
+                noqs,
+                r.watching_snap,
+                self.ct[i],
             ));
         }
         self.out.push_str(&format!(
             " {} {} {}\n",
-            self.gp.seams.fqs,
+            st.n_force_qs,
             self.gp.seams.poll_new,
             self.warn_count(),
         ));
@@ -375,6 +393,23 @@ impl Runner {
             }
             "G" => {
                 ret = self.gp.gp_init(&mut self.rdp[0]) as i64;
+                if ret != 0 {
+                    self.first_fqs = true; /* fqs_loop entry */
+                }
+            }
+            "F" => {
+                // one fqs_loop wake + FROZEN rcu_gp_fqs/force_qs_rnp
+                // round (G-4a); the scan addresses all four rdp
+                // canonical copies, so no activation switch (as G/C).
+                assert!(self.gp.gp_in_progress(), "F without a GP");
+                self.gp.state.gp_state = gp::RCU_GP_DOING_FQS;
+                self.gp.gp_fqs(self.first_fqs, &mut self.rdp, &self.ct);
+                self.first_fqs = false;
+            }
+            "D" => {
+                let cpu = a as usize;
+                assert!(cpu < NUM_CPUS, "D cpu out of range");
+                self.ct[cpu] = b as i32;
             }
             "Q" => {
                 let cpu = a as usize;
@@ -401,10 +436,12 @@ impl Runner {
     /// nonzero exit).
     fn assert_seams_quiet(&self) {
         let s = &self.gp.seams;
-        assert_eq!(s.fqs, 0, "rcu_force_quiescent_state seam fired");
         assert_eq!(s.poll_new, 0, "start_poll_synchronize_rcu fired");
         assert_eq!(s.invoke_core, 0, "invoke_rcu_core fired");
         assert_eq!(s.dump_blkd, 0, "dump_blkd_tasks fired");
+        assert_eq!(s.resched, 0, "resched_cpu fired");
+        assert_eq!(s.irq_work, 0, "irq_work_queue_on fired");
+        assert_eq!(s.boost, 0, "rcu_initiate_boost fired");
         assert_eq!(
             self.gp.state.gp_wake_seq, 0,
             "gp_wake_seq moved (no kthread exists to wake)"
