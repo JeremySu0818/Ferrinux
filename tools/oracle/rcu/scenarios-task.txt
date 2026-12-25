@@ -201,3 +201,184 @@ Q 2
 Q 3
 Q 3
 C
+
+# M-B.33 (G-4d(ii), docs/design/slub-rcuqueue-machine.md) - the slub
+# RcuQueue SHAPES over the real machine: the pin's slub deferrals
+# (free_slab's TYPESAFE leg slub.c:3566, rcu_free_sheaf* via
+# call_rcu :3070/:3090/:4149) are ordinary __call_rcu_common enqueues
+# - the binding under recheck is the ENQUEUE/DISPATCH ARITHMETIC, so
+# these scenarios replay the reclaim corpus's shapes (burst around a
+# GP boundary; mid-GP stamps; a blocked reader spanning the enqueues)
+# over callback-pool heads (ids 0..20, fn column id&1).
+# Pre-run predictions (P12..P14, recorded BEFORE the first run of
+# this file; grounded on the committed spans-gp gp_seq pair 0/1/4/5/8
+# + qsmask 14->12->8->0 + the M-B.30 13->10+3 quantum):
+# P12 slub-slab-burst-quantum: 20 pre-GP enqueues (K grows 1..20;
+#    the first E sets needed 4 + flags 1, the rest only the chain);
+#    G: pair 1 1, qsmask 14; Q pairs: 14->12->8->0; C: pair 4 4
+#    (all 20 stamps 4 -> DONE). R#1 invokes EXACTLY 10 (V
+#    "0:0 1:1 2:0 3:1 4:0 5:1 6:0 7:1 8:0 9:1", n_cbs_invoked 10)
+#    and LEAVES "10:0 11:1 12:0 13:1 14:0 15:1 16:0 17:1 18:0 19:1"
+#    in K with the raise bit 0->1 (quantum max(10, 20>>7)=10; a
+#    single R freeing all 20 is the retired full-drain bug). E 20
+#    (idle 4: flags 1, needed 8) leaves the raise untouched. R#2:
+#    the raise consumed, V the ten carried DONE cbs ONLY (cb 20
+#    stamped 8 > 4 - a bare-count dispatch that frees 11 is the
+#    bug), raise -> 0, invoked 20. G2/Q-pairs/C2: pair 8 8; R#3
+#    invokes "20:0", K "-", invoked 21.
+# P13 slub-midgp-stamp-gate: 5 pre-GP (stamps 4) + 5 mid-GP (stamps
+#    8) enqueues. C completes GP1 (pair 4 4, needed 8 - the mid-GP
+#    stamps REQUEST GP2). R#1: V the five pre-GP ids ONLY ("0:0 1:1
+#    2:0 3:1 4:0"), K "5:1 6:0 7:1 8:0 9:1", raise 0 (the remaining
+#    WAIT cbs are not dispatchable - no re-raise without DONE),
+#    invoked 5. E 10 at idle 4 (needed stays 8), G2, Q pairs, C2
+#    (pair 8 8): R#2 invokes the five WAIT cbs ("5:1 6:0 7:1 8:0
+#    9:1"), K "10:0", invoked 10. PRE-RUN TEXT PREDICTED R#2
+#    INVOKING ALL SIX ("...9:1 10:0") - WRONG: CONFLICT R-1
+#    (recorded with the first-run log; the extension below was
+#    ADDED after the machine corrected the prediction). E 10's batch
+#    was enqueued BEHIND the WAIT
+#    segment GP2 already serves, so the NEXT (free) segment is GP3:
+#    cb 10 carries stamp 12, not 8 (the burst's E 20, enqueued
+#    behind a DONE-only chain, DID ride GP2 - segment assignment,
+#    not a bare gp_seq snap). GP3 (G, Q pairs, C: pair 12 12) then
+#    frees it: R#3 V "10:0", K "-", invoked 11.
+# P14 slub-reader-gated-slab: the spans-gp skeleton scaled to four
+#    mid-GP enqueues while the cpu1 blocked reader holds the GP
+#    (c: gp_tasks 0->1; C gated with qsmask ALREADY 0 - the blocked
+#    clause alone; dropping that clause frees "0:0" one C early and
+#    is the probe target. CONFLICT R-2 (first run + probe P-A): the
+#    FIRST build ran F before that C - F consumes the FQS flag, so
+#    gp_fqs_check_wake gated the C too and the clause co-gated (the
+#    clause-drop probe survived, 0 lines). The C now runs while the
+#    Q3 pair's RCU_GP_FLAG_FQS is still set: qsmask 0, check_wake
+#    true, blocked reader -> ONLY the clause gates; F follows.) R during the gate: V "-" (no DONE before
+#    completion). u u -> FQS -> C: pair 4 4. R: "0:0" ONLY (ids 1..4
+#    stamped 8 wait GP2), K "1:1 2:0 3:1 4:0", invoked 1. E 5, G2
+#    (needed 12 - the grounded G2 pattern), Q pairs, C2 (pair 8 8):
+#    R "1:1 2:0 3:1 4:0 5:1", K "-", invoked 6. This is the FIRST
+#    G-2/G-3 x reclaim interaction: the blocked reader extends the
+#    GP the deferred frees' stamps wait on.
+
+# scenario-task slub-slab-burst-quantum
+B 2
+W -10000
+E 0
+E 1
+E 2
+E 3
+E 4
+E 5
+E 6
+E 7
+E 8
+E 9
+E 10
+E 11
+E 12
+E 13
+E 14
+E 15
+E 16
+E 17
+E 18
+E 19
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+E 20
+R
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+
+# scenario-task slub-midgp-stamp-gate
+B 2
+W -10000
+E 0
+E 1
+E 2
+E 3
+E 4
+G
+E 5
+E 6
+E 7
+E 8
+E 9
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+E 10
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+
+# scenario-task slub-reader-gated-slab
+B 2
+W -10000
+E 0
+G
+v
+v
+S 1 0
+c 0 1 1
+E 1
+E 2
+E 3
+E 4
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+F
+R
+u
+u
+C
+R
+E 5
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R

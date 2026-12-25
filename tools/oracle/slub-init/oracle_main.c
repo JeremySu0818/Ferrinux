@@ -2110,7 +2110,24 @@ static inline void set_track(struct kmem_cache *s, void *object,
 #define H_RCU_CAP 32
 static struct rcu_head *h_rcu_heads[H_RCU_CAP];
 static void (*h_rcu_funcs[H_RCU_CAP])(struct rcu_head *);
+static unsigned long long h_rcu_stamp[H_RCU_CAP];
 static unsigned int h_rcu_len;
+/* M-B.33 (docs/design/slub-rcuqueue-machine.md): the GP
+ * bookkeeping the RcuQueue model mirrors 1:1 — the awaited-
+ * generation stamp (__call_rcu_common's rcu_seq_snap write),
+ * h_gp_open (rcu_start_this_gp's kicked, unfinished GP) and
+ * h_completed_gp; case 'X' completes and DONE-gates the batch. */
+static unsigned long long h_completed_gp;
+static unsigned long long h_gp_open;
+static int h_gp_open_valid;
+static unsigned long long h_open_gp(void)
+{
+	if (!h_gp_open_valid) {
+		h_gp_open = h_completed_gp + 1;
+		h_gp_open_valid = 1;
+	}
+	return h_gp_open;
+}
 static inline void call_rcu(struct rcu_head *head,
 			    void (*func)(struct rcu_head *))
 {
@@ -2121,6 +2138,7 @@ static inline void call_rcu(struct rcu_head *head,
 	}
 	h_rcu_heads[h_rcu_len] = head;
 	h_rcu_funcs[h_rcu_len] = func;
+	h_rcu_stamp[h_rcu_len] = h_open_gp();
 	h_rcu_len++;
 }
 /* bit_spin_lock/unlock — single-threaded → outcome-inert (the
@@ -4054,20 +4072,42 @@ static void harness_run_rec(const struct harness_rec *r,
 	}
 
 	case 'X': {
-		/* M-B.25 reclaim — the grace-period ADVANCE: the
-		 * rcu_do_batch() dispatch leg (kernel/rcu/tree.c: the
-		 * ready batch is EXTRACTED from the cblist before the
-		 * first callback runs, so a call_rcu from a running
-		 * callback joins a LATER batch). The harness: snapshot
-		 * the FIFO length; pop the head BEFORE invoking (the
-		 * extraction); invoke. Entries appended during the
-		 * advance survive for the next X (the mirror:
-		 * synchronize_rcu's snapshot-count loop + FIFO). The
-		 * GP completion itself is the grace row's
-		 * injected-progress model — the X echo records only
-		 * the dispatched count (both sides snapshot). */
-		unsigned int n = h_rcu_len, k;
+		/* M-B.25 reclaim, M-B.33 machine-faithful (design
+		 * slub-rcuqueue-machine.md): the grace-period ADVANCE is
+		 * the rcu_do_batch() dispatch leg (kernel/rcu/tree.c)
+		 * over the DONE prefix: the open GP completes (a bare
+		 * X waits one full GP of its own - synchronize_rcu),
+		 * then entries stamped at or below that generation
+		 * dispatch, in the tree.c:2613-2615 quantum
+		 * max(DEFAULT_RCU_BLIMIT=10, done >> 7); the quantum
+		 * excess stays DONE for the next X (the retired
+		 * comment's "injected-progress" full drain ends here -
+		 * the corpus never carried more than 2 pending per X,
+		 * so every X line stays unchanged; the slub-*
+		 * corpus-task scenarios pin the quantum arithmetic on
+		 * the REAL machine). The ready batch is EXTRACTED from
+		 * the FIFO before the first callback runs (pop the
+		 * head BEFORE the invoke), so a call_rcu from a
+		 * running callback stamps a fresh GP and joins a
+		 * LATER batch. The X echo records the dispatched
+		 * count. */
+		unsigned long long gen;
+		unsigned int done = 0, n = 0, k;
+		unsigned long bl;
 
+		if (h_gp_open_valid) {
+			gen = h_gp_open;
+			h_gp_open_valid = 0;
+		} else {
+			gen = h_completed_gp + 1;
+		}
+		h_completed_gp = gen;
+		while (done < h_rcu_len && h_rcu_stamp[done] <= gen)
+			done++;
+		bl = 10; /* tree.c:417 DEFAULT_RCU_BLIMIT */
+		if ((unsigned long)done >> 7 > bl)
+			bl = (unsigned long)done >> 7;
+		n = done < (unsigned int)bl ? done : (unsigned int)bl;
 		for (k = 0; k < n; k++) {
 			struct rcu_head *head = h_rcu_heads[0];
 			void (*func)(struct rcu_head *) = h_rcu_funcs[0];
@@ -4077,6 +4117,8 @@ static void harness_run_rec(const struct harness_rec *r,
 				(size_t)h_rcu_len * sizeof(h_rcu_heads[0]));
 			memmove(&h_rcu_funcs[0], &h_rcu_funcs[1],
 				(size_t)h_rcu_len * sizeof(h_rcu_funcs[0]));
+			memmove(&h_rcu_stamp[0], &h_rcu_stamp[1],
+				(size_t)h_rcu_len * sizeof(h_rcu_stamp[0]));
 			func(head);
 		}
 		harness_check_conservation(scen_name);

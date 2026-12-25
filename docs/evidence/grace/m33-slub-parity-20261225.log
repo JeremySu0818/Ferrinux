@@ -1,0 +1,37 @@
+M-B.33 slub-corpus machine binding (run.sh x3 + debug==release matrix + HEAD-built parity), 2026-12-25
+
+=== run.sh slub-init/backing/reclaim (final state) ===
+=== slub-init ===
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+== diff ==
+DIFF-PASS: 2583 dump lines identical
+=== backing ===
+observations: 4 scenarios -> /tmp/ferrinux-backing.XkJp1kHe/linux-observations.jsonl
+observations: 4 scenarios -> /tmp/ferrinux-backing.XkJp1kHe/rust-observations.jsonl
+== PASS ==
+=== reclaim ===
+observations: 5 scenarios -> /tmp/ferrinux-reclaim.0VQa3XKq/linux-observations.jsonl
+observations: 5 scenarios -> /tmp/ferrinux-reclaim.0VQa3XKq/rust-observations.jsonl
+== PASS ==
+
+=== debug==release==C matrix ===
+DBG==REL==corpus C: 8724 lines
+DBG==REL==corpus-gp C: 1386 lines
+DBG==REL==corpus-xa C: 740 lines
+DBG==REL==corpus-task C: 1332 lines (pre-R-2 corpus)
+DBG==REL==slub-init: 2583 lines (== HEAD-built C too)
+DBG==REL==backing: 799 lines (== HEAD-built C too)
+DBG==REL==reclaim: 2193 lines (== HEAD-built C too)
+DBGREL-MATRIX-PASS
+
+=== HEAD-built (pre-upgrade) vs upgraded C oracle, own corpora ===
+slub-init: BYTE-IDENTICAL 2583 lines
+backing: BYTE-IDENTICAL 799 lines
+reclaim: BYTE-IDENTICAL 2193 lines
+
+X-line histogram (reclaim corpus, both sides in runsh log):
+      6 0
+      4 1
+      6 2
+
+Re-run post-R-2 reorder: corpus-task release dump == C dump, 1337 lines (oracle-dump.txt from runsh-rcu-final).

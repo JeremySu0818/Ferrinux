@@ -414,11 +414,15 @@ the recorded observable of the seam replacement) and gain P records.
   analysis confirmed live) while the construction test FAILS:
   the unit is its observation device. 5 new tests (4 scenario
   replays + the D-leg pin): 40 rcu host tests, workspace 1783.
-- G-4d (remaining): the consumer rechecks (slub
-  RcuQueue on top of the machine — the reclaim/discard cycle closure
-  reviews that binding), xarray `call_rcu` end-to-end with the real
-  GP machine driving xa_node_free batches, and the `grace` row
-  closes with its cycle partners (`reclaim`, `discard`).
+- G-4d (remaining): the `grace` row closes with its
+  cycle partners (`reclaim`, `discard`) — G-4d(i) xarray
+  `call_rcu` end-to-end landed M-B.30, G-4d(ii) the slub RcuQueue
+  machine binding landed M-B.33 (docs/design/slub-rcuqueue-machine.md
+  §5: machine-shape replay P12-P14 + conflicts R-1/R-2, model upgrade
+  to stamps+DONE-quanta with head-built byte-identity on all three
+  slub corpora, probes P-A/P-B DETECTED, P-C provably-equivalent
+  record). The reader-spanning-enqueue observation (the register's
+  G claim) ran inside corpus-task (slub-reader-gated-slab).
 - G-4d(i) (M-B.30, COMPLETE 2026-12-25 — scope, predictions and
   results): xarray `call_rcu` end-to-end over the REAL machine.
   DECISION: merge the xarray-under-test INTO the rcu machine

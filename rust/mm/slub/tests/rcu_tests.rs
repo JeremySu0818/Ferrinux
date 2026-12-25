@@ -128,6 +128,126 @@ fn rcu_slab_deferred_until_grace_period() {
 }
 
 #[test]
+fn rcu_burst_dispatches_blimit_quanta() {
+    // M-B.33 (design slub-rcuqueue-machine.md P1): rcu_do_batch
+    // (tree.c:2613-2615) dispatches at most max(blimit=10, len>>7)
+    // DONE callbacks per pass; the quantum excess stays queued for
+    // the next advance. A single dispatch freeing all 11 is the
+    // retired full-drain model.
+    let mut model = seeded_model();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 4, MIGRATE_UNMOVABLE as usize, 800)
+        .unwrap();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let id = state
+        .registry
+        .insert(test_cache(SLAB_TYPESAFE_BY_RCU))
+        .unwrap();
+    let mut pfns = Vec::new();
+    for _ in 0..11 {
+        let alloc = new_slab(
+            &mut state,
+            &mut model,
+            &zonelist,
+            id,
+            0,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE,
+        )
+        .unwrap()
+        .expect("slab");
+        pfns.push(alloc.base_pfn);
+    }
+    for pfn in &pfns {
+        free_slab_deferred(&mut state, &mut model, id, *pfn).unwrap();
+    }
+    assert_eq!(state.rcu.pending_len(), 11);
+    assert_eq!(state.vmstat.unreclaimable_b, 11 * 4096);
+
+    // One advance dispatches the blimit quantum; the DONE
+    // remainder stays charged and queued (DONE is not released).
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(
+        state.rcu.pending_len(),
+        11 - slub::rcu::DEFAULT_RCU_BLIMIT,
+        "quantum 10 dispatched, the FIFO tail carried"
+    );
+    assert_eq!(
+        state.rcu.pending_slice()[0].map(|(kind, _)| kind),
+        Some(RcuKind::Slab(pfns[10], id)),
+        "the carried entry is the FIFO tail, still stamped"
+    );
+    assert_eq!(state.vmstat.unreclaimable_b, 4096, "still charged");
+
+    // The next advance frees it (its stamp completed with the
+    // first one: the carried batch needs no new grace period).
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    for pfn in &pfns {
+        assert!(!slabmem::is_slab(&model, *pfn), "slab {pfn} freed");
+    }
+    assert_eq!(state.vmstat.unreclaimable_b, 0);
+}
+
+#[test]
+fn rcu_defer_stamps_the_awaited_grace_period() {
+    // M-B.33 (P5): the entry stamp is the generation the callback
+    // WAITS FOR (__call_rcu_common's rcu_seq_snap: a deferral while
+    // no GP is open kicks completed+1), not the completed
+    // generation at enqueue time.
+    let mut model = seeded_model();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_UNMOVABLE as usize, 800)
+        .unwrap();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let id = state
+        .registry
+        .insert(test_cache(SLAB_TYPESAFE_BY_RCU))
+        .unwrap();
+    let first = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("slab");
+    free_slab_deferred(&mut state, &mut model, id, first.base_pfn).unwrap();
+    assert_eq!(
+        state.rcu.pending_slice()[0],
+        Some((RcuKind::Slab(first.base_pfn, id), 1)),
+        "stamp = the GP it waits for (0 completed + 1, the kick)"
+    );
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.completed_gp, 1);
+    let second = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("slab");
+    free_slab_deferred(&mut state, &mut model, id, second.base_pfn).unwrap();
+    assert_eq!(
+        state.rcu.pending_slice()[0],
+        Some((RcuKind::Slab(second.base_pfn, id), 2)),
+        "the next kick waits completed + 1"
+    );
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.completed_gp, 2);
+    assert_eq!(state.rcu.pending_len(), 0);
+}
+
+#[test]
 fn rcu_slab_non_typesafe_frees_immediately() {
     let mut model = seeded_model();
     model
@@ -310,9 +430,13 @@ fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
     );
     assert_eq!(state.cache_sheaves[id as usize].percpu[0].rcu_free, sheaf);
 
-    // The grace period drains the backlog; the retained sheaf is
-    // untouched (still held by the slot, object still in use).
+    // The advances drain the backlog in blimit quanta (M-B.33);
+    // the retained sheaf is untouched (still held by the slot,
+    // object still in use).
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    while state.rcu.pending_len() != 0 {
+        synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    }
     assert_eq!(state.rcu.pending_len(), 0);
     assert_eq!(state.sheaf_pool.get(sheaf).unwrap().size, 1);
     let idx = base_pfn;
@@ -328,9 +452,14 @@ fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
 
     // The next grace period frees the sheaf and flushes its only
     // object exactly once.
+    let gp_before = state.rcu.completed_gp;
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
-    assert_eq!(state.rcu.completed_gp, 2);
+    assert_eq!(
+        state.rcu.completed_gp,
+        gp_before + 1,
+        "exactly one further advance freed it"
+    );
     assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed once");
     let idx = base_pfn;
     assert_eq!(slabmem::inuse(&model, idx).unwrap(), 0);
@@ -429,8 +558,8 @@ fn sync_rcu_callback_failure_preserves_pending_fifo() {
     assert_eq!(
         state.rcu.pending_slice(),
         &[
-            Some((RcuKind::SheafNoBarn(bad, id), 0)),
-            Some((RcuKind::SheafNoBarn(good, id), 0)),
+            Some((RcuKind::SheafNoBarn(bad, id), 1)),
+            Some((RcuKind::SheafNoBarn(good, id), 1)),
         ],
         "the failed entry and the unrun remainder stay queued, FIFO"
     );
@@ -470,7 +599,7 @@ fn current_cpu_flush_locks_and_restores_its_own_slot() {
     assert!(flush_rcu_free(&mut st, id).unwrap());
     assert_eq!(
         st.rcu.pending_slice()[0],
-        Some((RcuKind::SheafNoBarn(b, id), 0))
+        Some((RcuKind::SheafNoBarn(b, id), 1))
     );
     assert_eq!(st.cache_sheaves[id as usize].percpu[0].rcu_free, a);
     assert!(!flush_rcu_free(&mut st, id).unwrap());
@@ -546,23 +675,53 @@ fn nested_slab_callbacks_progress_at_capacity() {
             assert_eq!(slabmem::inuse(&m, pfns[0]).unwrap(), 1);
             assert_eq!(slabmem::inuse(&m, pfns[1]).unwrap(), 0);
             synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+            // M-B.33: one advance is a blimit quantum, so the
+            // flush-time deferral may ride a later batch; drain
+            // until THAT slab is freed, then the original pin.
+            while slabmem::is_slab(&m, *pfns.last().unwrap()) {
+                synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+            }
             assert!(!slabmem::is_slab(&m, pfns.pop().unwrap()));
             slub::rcu::rcu_free_sheaf_nobarn(&mut st, &mut m, &[ZONE_DMA], sh, id).unwrap();
         } else {
             synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
         }
+        // The continuation: the deferred slabs queued (inline or on
+        // the linked chain) in retire order, stamped for the next
+        // open GP. M-B.33: an advance dispatches one blimit quantum,
+        // so the continuation rides BEHIND the empty-sheaf backlog
+        // instead of standing alone after one full drain - the
+        // FIFO-suffix snapshot preserves the original queue-content
+        // and stamp pins.
+        let stamp = if direct {
+            st.rcu.completed_gp + 1 // the outside-dispatch deferral kicked it
+        } else {
+            2 // opened by the first advance's callbacks
+        };
         let expected: Vec<_> = pfns
             .iter()
             .rev()
-            .map(|&pfn| (RcuKind::Slab(pfn, id), 1))
+            .map(|&pfn| (RcuKind::Slab(pfn, id), stamp))
             .collect();
-        assert_eq!(st.rcu.pending_len(), expected.len());
+        let q: Vec<_> = st
+            .rcu
+            .pending(&m)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            q.len() >= expected.len(),
+            "the nested deferrals stayed queued"
+        );
         assert_eq!(
-            st.rcu.pending(&m).collect::<Result<Vec<_>, _>>().unwrap(),
-            expected
+            &q[q.len() - expected.len()..],
+            &expected[..],
+            "FIFO suffix: retire order, awaited-GP stamps"
         );
         assert!(st.sheaf_pool.get(sh).is_err());
-        synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+        // Quantum drain to full release (the original final pins).
+        while st.rcu.pending_len() != 0 {
+            synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+        }
         assert_eq!(st.rcu.pending_len(), 0);
         assert_eq!(st.vmstat.unreclaimable_b, 0);
     }

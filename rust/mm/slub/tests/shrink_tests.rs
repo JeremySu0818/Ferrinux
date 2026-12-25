@@ -387,8 +387,8 @@ fn shrink_discard_reverses_the_partial_walk() {
     assert_eq!(
         state.rcu.pending_slice(),
         &[
-            Some((RcuKind::Slab(3050, id), 0)),
-            Some((RcuKind::Slab(3051, id), 0))
+            Some((RcuKind::Slab(3050, id), 1)),
+            Some((RcuKind::Slab(3051, id), 1))
         ]
     );
 }

@@ -119,3 +119,66 @@ probes on each new model leg (stamp-gate off, quantum ignored,
 reader-clause ignored) each DETECTED + byte-identical revert
 (copy-back + md5 protocol — NEVER git-checkout a dirty file,
 rcu-reader-block.md §5).
+
+## 5. Results (2026-12-25, M-B.33 landing)
+
+- Machine replay (§3 Option 1) LANDED: three `# scenario-task
+  slub-*` scenarios; corpus-task 692 -> 1337 lines, first 692
+  byte-preserved; FIRST-RUN Rust-vs-C diff ZERO (and ZERO again
+  after the R-1 extension and R-2 reorder). Four-corpus x8
+  DIFF-PASS: 8724/1386/740/1337.
+- CONFLICT R-1 (midgp, recorded in the scenario file): P13 predicted
+  the post-completion `E 10` rides GP2; the machine stamped its batch
+  GP3 (a new enqueue's NEXT segment cannot join the GP already
+  assigned to the WAIT segment - the burst's E 20 behind a DONE-only
+  chain DID ride GP2). The GP3 extension, added after the machine
+  corrected the prediction, frees `10:0` at pair 12 12, pinning the
+  segment arithmetic.
+- CONFLICT R-2 (reader, recorded in the scenario file): the first
+  build ran F before the gated C; F consumes the FQS flag, so
+  gp_fqs_check_wake co-gated and the blocked clause did not bind
+  (probe P-A survived, 0 diff lines). Reordered (C while the Q3
+  pair's RCU_GP_FLAG_FQS is still set): the clause alone gates.
+- P12/P13(corrected)/P14 VERIFIED on the machine (exact V/K id:fn
+  sequences, gp_seq pairs 0/1/4/5/8/12, raise bit 0->1->0 across the
+  10+10 quantum split, n_cbs_invoked counters, and the blimit
+  kick-raise 10->10000->10 leg on the reader shape).
+- Model upgrade: `RcuQueue` stamps = the AWAITED GP (the
+  rcu_seq_snap analogue), `gp_open` kick bookkeeping,
+  `synchronize_rcu` = advance + DONE-prefix dispatch in
+  `DEFAULT_RCU_BLIMIT`(10) `>> 7` quanta (tree.c:417/438/2613-2615);
+  the shared C X stub mirrors 1:1 (the injected-progress comment
+  retired there). Stamp gating is provably EQUIVALENT to the retired
+  snapshot-count rule on the model's whole input domain (stamps are
+  non-decreasing; every entry pending when X advances waits exactly
+  X's generation or a later nested one) - a stamp-off probe is a
+  mutation no input can distinguish, recorded not run; the DIVISOR
+  leg's discriminating shape (>1280 pending) is outside the 32-entry
+  cap - machine-pinned only.
+- P5 PARITY PROVEN: HEAD-built (pre-upgrade) vs upgraded C oracle
+  dumps BYTE-IDENTICAL over slub-init 2583 + backing 799 + reclaim
+  2193 (max pending per X = 2; no corpus shape reaches the quantum,
+  so zero X-line divergences to absorb); the three run.sh gates
+  PASS; debug == release == C on all seven corpora.
+- Probes: P-A blocked-clause drop (interpreter C gate): VACUOUS on
+  the pre-R-2 build, then DETECTED after the reorder (early
+  completion trips the F op's gp_in_progress assertion, loud test
+  failure); P-B model quantum ignored: DETECTED exactly where
+  predicted (rcu_burst_dispatches_blimit_quanta carried pending
+  0 != 1; shrink_flush_overflow_retains_and_retries 0 != 22);
+  P-C stamp-gate-off: provably equivalent, recorded. Both executed
+  probes reverted byte-identical (md5 ab6461142b35..., 606819129c9d
+  ...).
+- Unit tests: +2 constructions (rcu_burst_dispatches_blimit_quanta,
+  rcu_defer_stamps_the_awaited_grace_period) as LEG-D-style
+  corpus-inert unit-pinned observation devices; 6 tests adapted to
+  machine-faithful timing (quantum-carry drains) and the awaited-GP
+  stamp values; nested_slab_callbacks_progress_at_capacity's
+  standalone-continuation pin restated as a FIFO-suffix snapshot
+  (a standalone suffix is unobservable under quantum batching).
+  Every retention/ownership/overflow pin preserved; workspace 1793.
+- Escalation (safe opaque-token rcu API): NOT needed - the model
+  covers every machine-observable binding fact; slub remains
+  forbid(unsafe_code)-clean (zero unsafe in the diff).
+- Miri: out of scope for this diff (no unsafe, no interpreter global
+  changes; the M-B.32 §5 raw-provenance obligation stands).

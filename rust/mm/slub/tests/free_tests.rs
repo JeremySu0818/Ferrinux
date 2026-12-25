@@ -778,9 +778,12 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
     assert_eq!(state.node_lists[a as usize].nr_slabs, nr_slabs);
     assert_eq!(state.vmstat.unreclaimable_b, charge);
 
-    // After a grace period the retry defers the slab once; the
-    // following period releases it.
+    // After the backlog drains (in blimit quanta, M-B.33) the
+    // retry defers the slab once; the following period releases it.
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    while state.rcu.pending_len() != 0 {
+        synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    }
     assert_eq!(state.rcu.pending_len(), 0);
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]).unwrap();
     assert_eq!(state.rcu.pending_len(), 1, "deferred exactly once");
@@ -860,7 +863,17 @@ fn discard_plain_last_free_ignores_full_queue() {
     assert!(!slabmem::is_slab(&model, 956), "immediate release");
     assert_eq!(state.vmstat.unreclaimable_b, 0);
     assert_eq!(state.rcu.pending_len(), RCU_QUEUE_CAP, "queue untouched");
+    // The advance drains in rcu_do_batch quanta (M-B.33): 10 per
+    // synchronize, the DONE remainder carried to the next.
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(
+        state.rcu.pending_len(),
+        RCU_QUEUE_CAP - slub::rcu::DEFAULT_RCU_BLIMIT,
+        "one quantum dispatched"
+    );
+    while state.rcu.pending_len() != 0 {
+        synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    }
     assert_eq!(state.rcu.pending_len(), 0);
 }
 

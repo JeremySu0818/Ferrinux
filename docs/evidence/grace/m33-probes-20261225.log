@@ -1,0 +1,26 @@
+M-B.33 probe record, 2026-12-25 (protocol: cp backup + copy-back + md5sum -c)
+pre-probe md5:
+ab6461142b35642ee0d7222e8a3c2770  rust/mm/slub/src/rcu.rs
+606819129c9d341c2525e0b478f33c59  rust/kernel/rcu/tests/oracle_dump_task.rs
+
+P-A blocked-clause drop (oracle_dump_task.rs C arm):
+  first build: VACUOUS (0 diff lines) - F-before-C co-gated via
+    gp_fqs_check_wake (conflict R-2; scenario reordered: C while
+    RCU_GP_FLAG_FQS set).
+  reordered corpus: DETECTED -
+    thread 'scenario_corpus_task_differential_dump' panicked at
+    kernel/rcu/tests/oracle_dump_task.rs:382:17: F without a GP
+    (GP1 completed early without the clause; the F op asserted)
+    test result: FAILED. 0 passed; 1 failed
+
+P-B model quantum ignored (rcu.rs done.min(quantum) -> done): DETECTED
+    rcu_burst_dispatches_blimit_quanta: left 0 right 1 (carried pending)
+    shrink_flush_overflow_retains_and_retries: left 0 right 22
+
+P-C stamp-gate-off (done_prefix -> pending_len): NOT RUN -
+  provably equivalent on the model's whole input domain
+  (stamps non-decreasing; pending-at-X all wait <= gen); recorded.
+
+post-restore md5sum -c:
+rust/mm/slub/src/rcu.rs: OK
+rust/kernel/rcu/tests/oracle_dump_task.rs: OK

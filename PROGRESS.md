@@ -110,20 +110,35 @@ future raw-provenance hardening obligation. Full record:
 docs/design/rcu-reader-block.md §5,
 docs/evidence/grace/m32-blocked-readers-b-20261225.log. M-B.33
 (the grace row's LAST input, G-4d(ii) the slub RcuQueue binding)
-SCOPE LANDED (this commit): docs/design/slub-rcuqueue-machine.md
-— the pin defers slub reclamation through the REAL call_rcu
-(slub.c:3070/:3090/:3566/:4149/:2713: seq_snap stamp, GP kick,
-DONE-gated rcu_do_batch quanta); today's binding is an injected-
-progress FIFO stub (C) + a non-stamp-gated RcuQueue model
-(rust/mm/slub/src/rcu.rs synchronize_rcu). Decision: replay the
-reclaim corpus shapes over the real machine in the rcu harness
-(E/R/G/C/Q/F already cover it; new slub-* corpus-task scenarios;
-G-2/G-3 x reclaim interaction = P3), upgrade the model to
-machine-faithful arithmetic with recorded (not absorbed) X-line
-divergences; escalation to a safe opaque-token rcu API recorded,
-not assumed. Predictions P1-P5 (quantum 10/10 split, stamp gate,
-blocked-reader slab extension, nested-enqueue batch, model
-parity). M-B.29 (G-4c) landed the tick,
+LANDED (this commit; scope docs/design/slub-rcuqueue-machine.md +
+results §5). The pinned binding (slub.c:2713/:3070/:3090/:3566/
+:4149 call_rcu: rcu_seq_snap stamp, GP kick, DONE-gated
+rcu_do_batch blimit quanta) replaced the injected-progress FIFO
+on BOTH model sides: RcuQueue entries now carry the AWAITED GP
+(gp_open kick bookkeeping; the linked-slab leg stamps too) and
+synchronize_rcu (and the shared C X stub) advance one generation
+then dispatch only the DONE prefix in tree.c:417/438/2613-2615
+quanta max(10, done>>7). Machine replay: three slub-* corpus-task
+scenarios (burst quantum 10+10 with the raise bit 0->1->0;
+mid-GP stamps; blocked reader x slab enqueues = the register's
+reader-spanning-enqueue claim); corpus-task 692->1337, prefix
+byte-preserved, FIRST-RUN diff ZERO; conflicts R-1 (segment
+assignment: a fresh enqueue behind an occupied WAIT segment is
+stamped GP3, not GP2 - caught by the machine, corrected
+prediction, GP3 extension added) and R-2 (F-before-C co-gated the
+blocked clause - reordered). Model-vs-machine parity:
+HEAD-built-vs-upgraded C dumps BYTE-IDENTICAL on slub-init 2583/
+backing 799/reclaim 2193 (no corpus crosses the quantum: max
+pending/X=2; zero X-line divergences); stamp-gating proven
+EQUIVALENT to the retired snapshot rule on the model domain
+(stamp-off probe recorded as unobservable, not run). Probes:
+P-A blocked-clause VACUOUS->scenario fixed->DETECTED (F without a
+GP panic); P-B quantum-ignored DETECTED (rcu_burst carries 0!=1);
+both reverted byte-identical. Unit tests +2 LEG-D-style
+constructions, 6 adapted to quantum-carry drains + awaited stamps
+(retention/overflow pins intact); debug==release==C x7 corpora;
+workspace 1793; zero unsafe (escalation to an opaque-token rcu API
+NOT needed). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -140,14 +155,16 @@ python3 tools/tests/context.py grace mm/slub.c:3548-3575 rust/mm/slub/src/rcu.rs
 ```
 
 Keep reclaim, discard and downstream gates open.
-Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources, the G-4d(i) xarray call_rcu end-to-end and the G-2/G-3 blocked-reader machinery (M-B.32) all live; the reader-spanning-enqueue retest is UNBLOCKED and IS the active M-B.33 unit (docs/design/slub-rcuqueue-machine.md)>. Grace closure
-needs the remaining G-4d consumer rechecks (the slub RcuQueue
-binding) — G-2/G-3 (the block-inside-read-side path +
-rcu_read_unlock_special) LANDED M-B.32 on the `task` row's
-storage (M-B.31); G-4c tick/raise and G-4d(i) xarray end-to-end
-landed; the reader-spanning-enqueue observation now runs inside
-corpus-task (task-block-spans-gp: blocked reader across E
-enqueue + R invoke). IRQ depends on reclaim and flush
+Blocked reclaim on grace <ALL grace inputs are now live: the real G-1
+machine with G-4a FQS forcing, G-4b callback-invoke machinery,
+G-4c tick/raise sources, G-4d(i) xarray end-to-end, the G-2/G-3
+blocked-reader machinery (M-B.32) and the G-4d(ii) slub RcuQueue
+machine binding (M-B.33); the reader-spanning-enqueue observation
+ran in corpus-task slub-reader-gated-slab. The reclaim row's
+inputs are therefore COMPLETE: its recheck (RcuQueue/flush_rcu_free/
+sheaf callbacks through actual callers under the real machine) is
+the NEXT unit, then discard, then the grace/reclaim/discard cycle
+closes together (dependencies.py impact recheck after each)>. IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU

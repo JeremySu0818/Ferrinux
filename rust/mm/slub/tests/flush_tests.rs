@@ -453,9 +453,18 @@ fn shrink_flush_overflow_retains_and_retries() {
         "only the spare flushed"
     );
 
-    // The grace period drains the backlog; the single retry
-    // defers the retained sheaf once.
+    // The grace period drains the backlog at the rcu_do_batch
+    // quantum (M-B.33: one advance dispatches DEFAULT_RCU_BLIMIT=10
+    // and carries the DONE remainder to the next).
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(
+        state.rcu.pending_len(),
+        slub::rcu::RCU_QUEUE_CAP - slub::rcu::DEFAULT_RCU_BLIMIT,
+        "one quantum dispatched, the DONE remainder retained"
+    );
+    while state.rcu.pending_len() != 0 {
+        synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    }
     assert_eq!(state.rcu.pending_len(), 0);
     assert_eq!(
         kmem_cache_shrink(&mut state, &mut model, &zonelist, a),
