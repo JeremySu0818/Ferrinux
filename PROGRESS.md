@@ -36,7 +36,13 @@ boundaries under the cpu0-kthread model). FIRST-RUN Rust-vs-C diff:
 ZERO lines. Probes P-A cache-LIFO, P-B kick-guard off-by-one, P-C
 K container_of all detected, reverted byte-identical (md5). Three
 corpora byte-identical x8: 8724 legacy + 1386 GP + 740 corpus-xa;
-41 rcu host tests, workspace 1784. M-B.29 (G-4c) landed the tick,
+41 rcu host tests, workspace 1784. M-B.31 (the `task`
+row) STARTED: per-task RCU reader state — the sched.h PREEMPT_RCU
+field block (this pin's 4-u8 union rcu_special), the frozen
+tree_plugin.h reader pair, rust/kernel/task + rcu::reader over a
+RcuTaskState trait, corpus-task grammar in tools/oracle/rcu
+(scope + pre-run predictions P1-P5: docs/design/task-rcu-state.md).
+M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
