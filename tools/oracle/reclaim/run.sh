@@ -23,7 +23,10 @@
 #      $FERRINUX_RUST_OBSERVATIONS).
 #
 # Environment (the context.py --verify contract):
-#   FERRINUX_ID                 must be "reclaim"
+#   FERRINUX_ID                 "reclaim" or "irq" (the 15-scenario
+#                               corpus carries the M-B.37 `defer`
+#                               family — the irq row's differential
+#                               proof — beside the 9 reclaim legs)
 #   FERRINUX_REFERENCE          the 40-hex pin commit (cross-checked
 #                               against the reference tree's HEAD)
 #   FERRINUX_REVISION           the revision under verification (log)
@@ -45,8 +48,8 @@ CORPUS="$HERE/scenarios.txt"
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/ferrinux-reclaim.XXXXXXXX")"
 trap 'rm -rf "$OUT"' EXIT
 
-if [ -n "${FERRINUX_ID:-}" ] && [ "$FERRINUX_ID" != "reclaim" ]; then
-	echo "FATAL: this harness verifies the 'reclaim' row (got $FERRINUX_ID)" >&2
+if [ -n "${FERRINUX_ID:-}" ] && [ "$FERRINUX_ID" != "reclaim" ] && [ "$FERRINUX_ID" != "irq" ]; then
+	echo "FATAL: this harness verifies the 'reclaim' and 'irq' rows (got $FERRINUX_ID)" >&2
 	exit 1
 fi
 if [ -n "${FERRINUX_REFERENCE:-}" ]; then
