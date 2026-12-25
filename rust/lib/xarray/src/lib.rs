@@ -1332,6 +1332,9 @@ pub unsafe fn xa_node_free(node: u64) {
         head,
         Some(radix_tree_node_rcu_free),
         false,
+        // rcu_is_watching() env read (kernel context): the G-4b
+        // seam parameter.
+        true,
         gp_state(),
     );
 }

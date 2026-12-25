@@ -225,8 +225,112 @@ the recorded observable of the seam replacement) and gain P records.
   gp-kick-fqs — a synthetic-guard kick mid-GP sets gp_flags bit 0x2
   (P-visible), the first F clears it (rcu_gp_fqs' clear leg) and
   n_force_qs becomes 1.
-- G-4b (remaining): `rcu_pending`/`rcu_core`/`rcu_do_batch` invoke
-  integration on the machine; then the consumer rechecks (slub
+- G-4b (M-B.28): the callback-invoke machinery — frozen `rcu_core`
+  (tree.c:2868-2893), `rcu_do_batch` (tree.c:2573-2712),
+  `rcu_check_gp_start_stall` (tree_stall.h:1017),
+  `invoke_rcu_core` (tree.c:2965) and the frozen `rcu_segcblist_-
+  extract_done_cbs`/`rcu_segcblist_insert_done_cbs`/`add_len`. Scope
+  split recorded: `rcu_pending`/`check_cpu_stall`/`-
+  rcu_sched_clock_irq` (the tick) become G-4c (they only raise the
+  softirq this unit models); `rcu_preempt_deferred_qs` (PREEMPT_RCU
+  per-task) stays with G-2/G-3. Config reality: PROVE_RCU unset ⇒
+  rcu_check_gp_start_stall's FIRST short-circuit returns (inert);
+  PREEMPT_COUNT=y + preempt_count≡0 env ⇒ rcu_core's deferred-QS
+  branch always taken, but `rcu_preempt_need_deferred_qs(current)`
+  is env-false (no held reader, no pending deferred qs — new
+  fail-loud seam `dqs` for any sighting); RCU_BOOST unset ⇒
+  use_softirq=true ⇒ invoke_rcu_core = the raise leg;
+  NOCB/offload/debug/strict legs inert. Blimit model:
+  DEFAULT_RCU_BLIMIT=10 (boot `rdp->blimit = blimit`, tree.c:4327 —
+  BOTH harness resets gain this), DEFAULT_MAX_RCU_BLIMIT=10000 (the
+  kick leg raises to it; the frozen call_rcu_core fragment already
+  writes it, previously unobserved), qlowmark 100: the do_batch
+  recovery leg `blimit>=10000 && n_cbs<=100 → blimit=10` is
+  OBSERVABLE for the first time. rcu_do_batch_check_time: tlimit =
+  local_clock(≡0) + rcu_resched_ns(3ms, clamped); HZ=1000 ⇒ jlimit
+  = 4; local_clock>=tlimit false at 0 ⇒ inert, mirrored verbatim.
+  The NEW MODEL: the RCU_SOFTIRQ raise bit (harness g_si_pending,
+  interpreter Runner.si) — invoke_rcu_core retires from fail-loud
+  to SETTING the bit (cpu_online env true); the new op `R` is ONE
+  softirq dispatch+service on cpu0: clear bit, then the frozen
+  rcu_core body (beenonline WARN site 16; check_quiescent; the
+  expedited/`poll_state_synchronize_rcu_full` advance leg; the
+  no-GP `rcu_accelerate_cbs_unlocked` leg; the start-stall inert
+  leg; `rcu_segcblist_ready_cbs` → rcu_do_batch; re-raise if still
+  ready). `in_serving_softirq() ≡ true` (recorded phase constant —
+  the else/kthread legs dead in this harness), `need_resched() ≡
+  false`, `is_idle_task(current) ≡ false` ⇒ the batch stop is
+  `count >= bl` (bl = max(blimit, pending>>7), divisor 7) — the
+  quantum is observable ONLY via a >bl batch. call_rcu_core's
+  `!rcu_is_watching()` leg becomes reachable via the ct env (D 0
+  0) → raise. New observables: the per-invoke `I <i> <pool>:<fnid>`
+  record (the harness cb funcs log to the invoke trace — the
+  trace_rcu_invoke_callback hook position; Rust: the test-side
+  cb_a/cb_b log, production calls func after clearing it exactly
+  as the C does); P tail gains FOUR columns: cpu0 `sw` (raise
+  bit), `blimit`, `invk` (n_cbs_invoked), `qlen`
+  (qlen_last_fqs_check). The qlen reset legs at do_batch's tail
+  (`count==0 && qlen!=0 → qlen=0, n_force_qs_snap=n_force_qs`;
+  `count < qlen-qhimark → qlen=count`) become observable, closing
+  the kick-guard lifecycle. Predictions (recorded before running):
+  gp-invoke-basic — W E G (Q-pair×3) C then R: the cleanup-advanced
+  cb (seg0=1) is INVOKED: I record `cb0`, seg0 1→0, n_cbs 1→0,
+  invk 1, blimit 10000 (kick-set) → 10 (recovery leg, count 0<=100),
+  qlen 1→0 + n_force_qs_snap re-armed, K empty, no raise; R again:
+  all legs inert, no I record. gp-invoke-kick2 — W E G W E C (two
+  pending cbs, second E kicks; after C both advanced DONE): R
+  invokes BOTH in enqueue order (bl=10000 > 2: one batch, list
+  drains naturally BEFORE any break), invk 2, blimit→10; the
+  second `R` shows the qlen guard reset: a THIRD E (n_cbs 1 vs
+  qlen 0 + qhimark) does NOT re-kick (flags stay 0, note stays).
+  gp-invoke-quantum — after a first GP+R (recovering blimit to
+  10), enqueue 15 cbs with guard-false E ops (no kick: blimit
+  STAYS 10; the first of these E's takes the call_rcu_core
+  no-kick path), R accelerates (no-GP leg, flags INIT), G, Q-pairs,
+  C (15 → DONE), R: bl = max(10, 15>>7=0) = 10 → break at 10: I
+  record 10 in order, seg0 15→5, n_cbs 5, invk 10, sw 0→1 (the
+  re-raise leg); R#2 clears sw, invokes the remaining 5 (natural
+  drain, no break, no re-raise), invk 15, qlen reset. gp-invoke-
+  eqs-raise — D 0 0 (cpu0 EQS) then E: call_rcu_core's
+  !rcu_is_watching leg RAISES (sw 0→1, P-visible) with NO kick and
+  NO note (guard false). G-4b RESULTS (confirmed against the frozen
+  C, 2026-12-25): the invoke record shipped as V (per-op, drained;
+  the sketch above called it I); the quantum split is EXACTLY 10
+  (V in FIFO/enqueue order), seg0 15->5, invk 11 (cum. column --
+  the prediction read it as the batch count), sw 0->1, blimit STAYS
+  10 (recovery needs blimit >= 10000; accelerate != kick: only the
+  mid-GP kick ELSE-leg raises it, quantum's boot 10 survives GP1);
+  the second R drains 5 (invk 16, sw 0). kick2: cleanup advances
+  ONLY cb0 (advance is STRICT -- cb1's stamp EQUALS endval stays);
+  R#1 invokes 1 (bl=10000; the time gate arms at bl>100 but stays
+  inert), RECOVERY brings blimit 10000->10, qlen legs INERT (n_cbs
+  1 != 0) -- qlen STAYS 2; R#2's no-GP accelerate REQUESTS (flags
+  0->1) and MERGES (s=[0 2 0 0]) but rcu_segcblist_ready_cbs in
+  this pin is DONE-ONLY (head != tails[RCU_DONE_TAIL], not
+  DONE||NEXT_READY): NO batch, NO raise, invk stays 1. basic: R#1
+  invokes the cleanup-advanced cb (V 0:0, invk 1); the qlen reset
+  (GP-boot qlen -10000) lands: qlen->0, n_force_qs_snap re-armed.
+  eqs-raise's final R (GP idle) accelerates the lone cb and INVOKES
+  it (V 0:0, invk 1) -- the pre-run "no ready cbs -> early return,
+  invk 0" prediction was WRONG; the C's V/invk columns are truth.
+  WARN sites 16-19 = the rcu_do_batch tail quartet, 20 = rcu_core's
+  !beenonline (boot-inert, mirrored). Boot: GP resets set
+  rdp->blimit = 10 for ALL rdp (tree.c:4327); legacy keeps 0.
+  GRAMMAR hardened: a marker is EXACTLY "# scenario[-gp] NAME"
+  (one token; the C's sscanf "%127s %c" == 1 probe mirrored in the
+  Rust interpreter) -- comment lines merely STARTING "# scenario"
+  echo ONLY (a wrapped "(scenario)," silently legacy-reset quantum
+  under the old prefix test: root cause of the first corpus-gp
+  DIFF-FAIL). Dual corpora byte-identical x8: 8724 legacy + 1067 GP
+  lines. Mutation probes (Rust side, each corpus-gp DETECTED,
+  reverted byte-identical): M1 softirq-stop off-by-one (>= -> >),
+  M2 stop leg dropped, M3 rcu_core re-raise dropped, M4 qlen reset
+  dropped, M5 recovery bound >= -> >, M6 the !watching raise
+  dropped, M7 invoke order reversed (V diverges).
+- G-4c (remaining): `rcu_pending` + the tick (`-
+  rcu_sched_clock_irq`) and check_cpu_stall integration; the
+  rcuo/boost kthread legs stay config-inert.
+- G-4d (remaining): the consumer rechecks (slub
   RcuQueue on top of the machine — the reclaim/discard cycle closure
   reviews that binding), xarray `call_rcu` end-to-end with the real
   GP machine driving xa_node_free batches, and the `grace` row

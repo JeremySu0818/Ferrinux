@@ -61,7 +61,11 @@
  *    (the P record asserts it).
  *  - rcu_scheduler_active = RCU_SCHEDULER_INACTIVE (0) — the phase
  *    premise of the __call_rcu_common early-boot branch WARNs.
- *  - rcu_is_watching() = true (the boot CPU in kernel context).
+ *  - rcu_is_watching(): G-4b — the ACTING cpu's ct env counter
+ *    (below) bit 0, NOT a constant; the __call_rcu_common
+ *    early-boot branch's !watching WARN stays inert corpus-wide
+ *    because legacy scenarios never run D (ct stays 1) and GP
+ *    scenarios boot an ENABLED cblist (the branch is never entered).
  *  - cpu_is_offline: false; smp_processor_id: g_this_cpu.
  *  - rcu_async_should_hurry/enable_rcu_lazy: the FROZEN !RCU_LAZY
  *    definitions.
@@ -92,7 +96,7 @@
  *    g_irq_work (irq_work_queue_on, the recheck iw leg — ffmask is
  *    never set), g_boost (rcu_initiate_boost — empty blkd_tasks),
  *    g_nocb,
- *    g_invoke_core, g_poll_new (start_poll_synchronize_rcu — the
+ *    g_poll_new (start_poll_synchronize_rcu — the
  *    sr-pool-exhaustion leg, unreachable with an empty pool),
  *    g_sr_complete/g_sr_put/g_queue_work (the sr-normal completion
  *    machinery — unreachable with srs_wait_tail NULL), g_exp_report
@@ -209,8 +213,13 @@ static inline void mem_dump_obj(void *obj) { (void)obj; }
 #define trace_rcu_this_gp(...) ((void)0)
 #define trace_rcu_unlock_preempted_task(...) ((void)0)
 #define trace_rcu_utilization(...) ((void)0)
+#define trace_rcu_batch_start(...) ((void)0)
+#define trace_rcu_batch_end(...) ((void)0)
+#define trace_rcu_invoke_callback(...) ((void)0)
 
 typedef struct { int counter; } atomic_t;
+#define ATOMIC_INIT(v) { .counter = (v) }
+#define atomic_xchg(a, v) (({ int __o = (a)->counter; (a)->counter = (v); __o; }))
 #define atomic_inc_return(a) (++(a)->counter)
 #define atomic_read(a) ((a)->counter)
 #define atomic_set(a, v) ((a)->counter = (v))
@@ -277,12 +286,104 @@ static inline void tick_dep_clear_cpu(int c, int d) { (void)c; (void)d; }
 			    * reaches a dump; timer.c's enum) */
 #define in_irq() false
 #define in_hardirq() false
-#define in_serving_softirq() false
+struct task_struct; /* forward (the real definition is below) */
+/* G-4b: the ONLY rcu_do_batch consumer is the R op (a softirq
+ * DISPATCH of rcu_core), so in_serving_softirq() is the recorded
+ * true phase constant — the rcuc-kthread else-legs are dead here
+ * (M-B.27 had this false only because no batch ever ran). */
+#define in_serving_softirq() true
+#define need_resched() false   /* the acting context never needs */
+#define is_idle_task(t) false  /* resched; current is the driver */
+#define local_clock() (0ULL)   /* the clock env constant (the time
+				* limits in rcu_do_batch are then
+				* inert: local_clock >= tlimit
+				* fails at 0 vs 3ms) */
+#define NSEC_PER_MSEC 1000000ULL
+#define NSEC_PER_SEC 1000000000ULL
+#define HZ 1000 /* CONFIG_HZ=1000 (npj = 1e6) */
+#define clamp(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
+static long rcu_resched_ns = 3 * 1000000L; /* tree.c:442 (3 ms; the
+					    * NSEC macro is ULL-suffixed
+					    * above — same value) */
+static int rcu_divisor = 7;      /* tree.c:438 */
+static bool use_softirq = true;  /* !CONFIG_RCU_BOOST boot value */
+static bool rcu_scheduler_fully_active = true; /* boot (rcu_init) */
+#define RCU_SOFTIRQ 9            /* the softirq vector number */
+static int g_si_pending;         /* the raise_softirq bit: env of
+				  * invoke_rcu_core (G-4b retired its
+				  * fail-loud seam — the bit is
+				  * observable in the P record) */
+/* G-4b invoke trace: the pool indices + fnids the callbacks logged,
+ * drained by the V record each op (cb_a/cb_b append; dump_state
+ * emits and resets). */
+#define ITRACE 1024
+static int g_iv[ITRACE], g_iv_fn[ITRACE], g_iv_n;
+#define max(a, b)                                                            \
+	({                                                                   \
+		__typeof__(a) _a = (a);                                      \
+		__typeof__(b) _b = (b);                                      \
+		_a > _b ? _a : _b;                                           \
+	})
+#define __latent_entropy /* codegen annotation (the frozen rcu_core) */
+#define raise_softirq(v) do { (void)(v); g_si_pending = 1; } while (0)
+#define cpu_online(c) (true)     /* the acting cpu is always online */
+#define smp_load_acquire(p) (*(p)) /* the env acquire load (single
+				    * threaded: the value is the
+				    * observable, not the ordering) */
+#define guard(_x) env_guard_##_x /* scoped-cleanup env: the lock
+				  * scopes are no-ops here */
+static void env_guard_irqsave(void) { }
+#define local_bh_enable() ((void)0)
+#define local_bh_disable() ((void)0)
+#define lockdep_assert_irqs_enabled() ((void)0)
+/* !CONFIG_RCU_PROVE_LOCKING: the per-cpu cb list lock legs of
+ * rcu_do_batch are plain env locks. */
+#define rcu_nocb_lock_irqsave(rdp, flags)                                    \
+	do {                                                                 \
+		(void)(rdp);                                                 \
+		(flags) = 0;                                                 \
+	} while (0)
+#define rcu_nocb_unlock_irqrestore(rdp, flags)                               \
+	do {                                                                 \
+		(void)(rdp);                                                 \
+		(void)(flags);                                               \
+	} while (0)
+static void tick_dep_set_task(struct task_struct *t, int dep)
+{
+	(void)t; (void)dep;
+}
+static void tick_dep_clear_task(struct task_struct *t, int dep)
+{
+	(void)t; (void)dep;
+}
+static int rcu_callback_map;   /* !PROVE_LOCKING map object */
+#define rcu_lock_acquire(m) ((void)(m))
+#define rcu_lock_release(m) ((void)(m))
+#define preempt_count() (0)    /* env preemption count: 0 = kernel,
+				* preemptible (the IS_ENABLED model
+				* below selects the deferred-QS leg's
+				* outcome; see the header note) */
+#define PREEMPT_MASK 0xff
+static inline int rcu_preempt_depth(void) { return 0; } /* the
+	* acting task holds no read-side crit sect (the G-2/G-3
+	* per-task state is env 0 here) */
+#define WARN_ON(cond)                                                        \
+	do {                                                                 \
+		if (cond) {                                                  \
+			fprintf(stderr, "BAD: WARN_ON fired\n");             \
+			exit(3);                                             \
+		}                                                            \
+	} while (0)
 #define preempt_disable() ((void)0)
 #define preempt_enable() ((void)0)
 #define noinline /* linux/compiler.h model (attributes are
 		  * codegen hints, observationally inert here) */
 #define noinline_for_stack /* ditto */
+#define notrace /* ditto (the frozen deferred-QS pair) */
+#define __maybe_unused __attribute__((unused))
+#define RCU_CBLIST_INITIALIZER(n) { .head = NULL, .tail = &n.head }
+	/* include/linux/rcu_segcblist.h:27 verbatim (outside the
+	 * whole-file freeze's struct-function range) */
 #define rcu_read_lock() ((void)0) /* the env flavor (the frozen
 				   * fragments here never sleep in
 				   * a read-side crit sect) */
@@ -440,11 +541,18 @@ static bool g_caller_irqs; /* the op's pre-call irq state */
 #define local_irq_enable() ((void)0)
 #define irqs_disabled_flags(f) (!!(f))
 #define cpu_is_offline(c) (false)
-static inline bool rcu_is_watching(void) { return true; }
+/* rcu_is_watching() is defined after the g_ct_watching declaration
+ * (G-4b made it the acting cpu's ct env read). */
 #define enable_rcu_lazy false /* the tree.c:3230 !RCU_LAZY define */
 
 #define DEFAULT_RCU_QHIMARK 10000  /* tree.c:421 */
 #define DEFAULT_MAX_RCU_BLIMIT 10000 /* tree.c:419 */
+#define DEFAULT_RCU_BLIMIT 10      /* tree.c:417 (!RCU_STRICT) */
+#define DEFAULT_RCU_QLOMARK 100    /* tree.c:423 */
+static long blimit = DEFAULT_RCU_BLIMIT;  /* tree.c:420 (the boot
+					   * rdp->blimit source,
+					   * tree.c:4327) */
+static long qlowmark = DEFAULT_RCU_QLOMARK; /* tree.c:424 */
 static long qhimark = DEFAULT_RCU_QHIMARK; /* tree.c:422 model */
 static long qovld_calc; /* 0: the check_cb_ovld early return */
 static int gp_preinit_delay; /* tree.c module-param models: the */
@@ -610,6 +718,16 @@ struct rcu_data {
 	bool rcu_urgent_qs;        /* tree.h:232 */
 	bool rcu_need_heavy_qs;    /* tree.h:231 */
 	bool rcu_forced_tick;      /* tree.h:233 */
+	unsigned long n_cbs_invoked; /* tree.h:214 (G-4b, the P invk
+				      * column) */
+	char rcu_cpu_kthread_status; /* tree.h:241 (the dead rcuc
+				      * legs of rcu_do_batch: status
+				      * never RCU_KTHREAD_RUNNING) */
+	char rcu_cpu_has_work;     /* tree.h:240 */
+	struct work_struct strict_work; /* tree.h:255 — referenced
+					 * by the dead
+					 * !CONFIG_RCU_STRICT leg of
+					 * the frozen rcu_core */
 };
 /* The per-cpu model: the frozen fragments address per-cpu fields by
  * MEMBER PATH through the per-cpu macros (this_cpu_read(rcu_data
@@ -674,7 +792,7 @@ static void load_active0(void)
 /* Fail-loud seam counters (the header's citations): these SUBSYSTEMS
  * are out of this increment (FQS forcing, expedited GPs, the sr-
  * normal completion machinery, stall diagnostics). */
-static int g_invoke_core, g_nocb, g_poll_new, g_sr_complete;
+static int g_nocb, g_poll_new, g_sr_complete;
 static int g_sr_put, g_queue_work, g_exp_report, g_dump_blkd;
 /* G-4a fail-loud legs: resched_cpu (the force_qs_rnp rsmask leg),
  * irq_work_queue_on (the recheck iw leg) and rcu_initiate_boost (the
@@ -682,6 +800,42 @@ static int g_sr_put, g_queue_work, g_exp_report, g_dump_blkd;
  * env constants (tick_nohz_full_cpu=false, cbovld=false, jiffies 0,
  * ffmask=0, empty blkd_tasks). */
 static int g_resched, g_irq_work, g_boost;
+/* G-4b fail-loud legs: the PREEMPT_RCU deferred-QS inner body (the
+ * per-task machinery is G-2/G-3), the rcuc-kthread raise alternative
+ * (use_softirq=true at boot) and show_rcu_gp_kthreads (the dead
+ * !CONFIG_PROVE_RCU stall path's tail). */
+static int g_dqs, g_kthread, g_show_stalls;
+static void set_need_resched_current(void) { g_dqs++; } /* frozen
+	* rcu_core's dead else-leg (need_deferred_qs is env-false) */
+static void rcu_defer_qs_clear(struct rcu_data *rdp)
+{
+	(void)rdp;
+	g_dqs++; /* reachable only with rcu_preempt_depth() > 0 —
+		  * the env depth is 0 */
+}
+static void rcu_preempt_deferred_qs_irqrestore(struct task_struct *t,
+					       unsigned long flags)
+{
+	(void)t; (void)flags;
+	g_dqs++; /* the PREEMPT_RCU deferred-QS machinery: G-2/G-3
+		 * (per-task rcu_read_lock nesting) */
+}
+static void invoke_rcu_core_kthread(void) { g_kthread++; } /* dead:
+	* use_softirq=true (no RCU_BOOST) */
+static void show_rcu_gp_kthreads(void) { g_show_stalls++; } /* dead:
+	* CONFIG_PROVE_RCU unset short-circuits its caller's first
+	* condition */
+static void *rcu_gp_wq;        /* the dead !CONFIG_RCU_STRICT leg of
+				* the frozen rcu_core */
+#define queue_work_on(c, w, w2)                                              \
+	do {                                                                 \
+		(void)(c);                                                   \
+		(void)(w);                                                   \
+		(void)(w2);                                                  \
+		g_queue_work++;                                              \
+	} while (0)
+enum { RCU_KTHREAD_OFFCPU = 1, RCU_KTHREAD_YIELDING = 2,
+       RCU_KTHREAD_RUNNING = 3 }; /* tree.h (the dead rcuc legs) */
 /* fqs_loop's loop-local first_gp_fqs (G-4a): true from the kthread's
  * loop entry (a successful gp_init or a scenario reset) until the
  * first round. */
@@ -697,6 +851,15 @@ static int g_ct_watching[NUM_CPUS];
 static inline int ct_rcu_watching_cpu_acquire(int cpu)
 {
 	return g_ct_watching[cpu];
+}
+static inline bool rcu_is_watching(void)
+{
+	/* G-4b: the ct env counter of the ACTING cpu (the D op
+	 * scripts it; boot 1 = watching). M-B.27's constant-true
+	 * premise becomes this scriptable read — call_rcu_core's
+	 * !rcu_is_watching() raise leg and the rcu_core deferred
+	 * legs see it. */
+	return (g_ct_watching[g_this_cpu] & CT_RCU_WATCHING) != 0;
 }
 /* rcu.h:470-473 (!RCU_BOOST rcu_rnp_online_cpus) + tree.c's static
  * rcu_rdp_cpu_online (the FQS recheck's online test). */
@@ -721,7 +884,10 @@ static void rcu_initiate_boost(struct rcu_node *rnp,
 static int g_note_gp; /* note_gp_changes CALLS IN (the dump column —
 		       * the stub counter's semantics, kept via the
 		       * entry wrapper below) */
-static void invoke_rcu_core(void) { g_invoke_core++; }
+/* G-4b callback-invoke fragments are included below, after the
+ * segcblist whole-file freeze (extract/insert/add_len/dequeue) whose
+ * functions rcu_do_batch calls; the invoke_rcu_core fail-loud stub
+ * retired (the raise-bit env model is now its only side effect). */
 static void call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *head,
 			  unsigned long flags, bool lazy)
 {
@@ -765,6 +931,25 @@ bool poll_state_synchronize_rcu_full(struct rcu_gp_seq *gsp);
 #include "frag_rcu_rdp_is_offloaded.h"
 #include "frag_check_cb_ovld_locked.h"
 #include "frag_check_cb_ovld.h"
+
+/* ---- G-4b callback invoke (the frozen bodies; the invoke_rcu_core
+ * fail-loud stub retired — the raise-bit env model is now its only
+ * side effect). After the segcblist whole-file freeze (extract /
+ * insert / add_len / dequeue) and rcu_gp_in_progress; rcu_core goes
+ * with the G-4a tail (after its callees). ---- */
+/* !CONFIG_DEBUG_OBJECTS_RCU_HEAD legs (tree.c:3919-3924 models; the
+ * queue twin is already the frozen no-op fragment): compile-only. */
+static void debug_rcu_head_unqueue(struct rcu_head *rhp) { (void)rhp; }
+static void debug_rcu_head_callback(struct rcu_head *rhp) { (void)rhp; }
+/* !CONFIG_RCU_NOCB_CPU: the deferred-wakeup no-op (the offload
+ * counter g_nocb stays the fail-loud witness). */
+#define do_nocb_deferred_wakeup(rdp) ((void)(rdp))
+#include "frag_preempt_need_deferred_qs.h"
+#include "frag_preempt_deferred_qs.h"
+#include "frag_check_gp_start_stall.h"
+#include "frag_do_batch_check_time.h"
+#include "frag_do_batch.h"
+#include "frag_invoke_rcu_core.h"
 
 /* ---- M-B.26 grace machinery (kernel/rcu/tree.c + tree_stall.h +
  * tree_plugin.h; the order below is the baseline's definition order
@@ -832,6 +1017,9 @@ static void note_gp_changes(struct rcu_data *rdp)
 #include "frag_force_qs_rnp.h"
 #include "frag_gp_fqs.h"
 #include "frag_force_quiescent_state.h"
+/* G-4b's core (after advance_cbs, accel_cbs_unlocked, kthread_wake,
+ * poll_full, do_batch and invoke_rcu_core — its callees). */
+#include "frag_core.h"
 
 #include "frag_rcutree_enqueue.h"
 #include "frag_call_rcu_core.h"
@@ -863,9 +1051,12 @@ static void zero_machines(void)
 		g_rcu_cpus[c].mynode = &rcu_state.node[0];
 	memset(pool, 0, sizeof(pool));
 	g_warn_count = 0;
-	g_note_gp = g_invoke_core = g_nocb = 0;
+	g_note_gp = g_nocb = 0;
 	g_poll_new = g_sr_complete = g_sr_put = g_queue_work = 0;
 	g_exp_report = g_dump_blkd = g_resched = g_irq_work = g_boost = 0;
+	g_dqs = g_kthread = g_show_stalls = 0;
+	g_si_pending = 0;
+	g_iv_n = 0;
 	for (int c = 0; c < NUM_CPUS; c++) /* watching-kernel premise */
 		g_ct_watching[c] = 1;
 	g_first_fqs = true;
@@ -919,6 +1110,10 @@ static void reset_scenario_gp(void)
 		rdp->cpu_no_qs.b.norm = true;
 		rdp->core_needs_qs = false;
 		rdp->rcu_iw_gp_seq = rdp->gp_seq - 1;
+		rdp->blimit = blimit; /* tree.c:4327 (rcu_cpu_-
+				       * starting: the default batch
+				       * limit — G-4b observable via
+				       * rcu_do_batch + the P column) */
 		rcu_segcblist_init(&rdp->cblist);
 		rnp->qsmaskinitnext |= rdp->grpmask;
 		rcu_state.ncpus++;
@@ -930,8 +1125,27 @@ static void reset_scenario_gp(void)
 static bool g_gp_scenario;    /* the scenario is `# scenario-gp` */
 static bool g_machine_touched; /* a legacy scenario fired the kick guard */
 
-static void cb_a(struct rcu_head *h) { (void)h; }
-static void cb_b(struct rcu_head *h) { (void)h; }
+static void cb_a(struct rcu_head *h)
+{
+	if (g_iv_n >= ITRACE) {
+		fprintf(stderr, "BAD: invoke trace overflow\n");
+		exit(3);
+	}
+	g_iv[g_iv_n] = (int)(h - pool);
+	g_iv_fn[g_iv_n] = 0;
+	g_iv_n++;
+}
+
+static void cb_b(struct rcu_head *h)
+{
+	if (g_iv_n >= ITRACE) {
+		fprintf(stderr, "BAD: invoke trace overflow\n");
+		exit(3);
+	}
+	g_iv[g_iv_n] = (int)(h - pool);
+	g_iv_fn[g_iv_n] = 1;
+	g_iv_n++;
+}
 
 /* The list under test is the ACTIVE object's cblist with cpu 0
  * active (the driver's per-op activate + post-op sync_back +
@@ -990,6 +1204,20 @@ static void dump_state(int i, const char *op, int ret)
 			       p->func == cb_a ? 0 : (p->func == cb_b ? 1 : 2));
 	}
 	printf("\n");
+	/* G-4b invoke record (the trace_rcu_invoke_callback position):
+	 * one line per op listing the callbacks the op INVOKED, in
+	 * invocation order (the harness's cb funcs log; rcu_do_batch
+	 * clears ->func before calling, so the entry survives only
+	 * here). "-" = nothing invoked since the last op. */
+	printf("V");
+	if (g_iv_n == 0) {
+		printf(" -");
+	} else {
+		for (int i = 0; i < g_iv_n; i++)
+			printf(" %d:%d", g_iv[i], g_iv_fn[i]);
+	}
+	printf("\n");
+	g_iv_n = 0;
 }
 
 /* The GP-machine state record (design rcu-grace-slice.md §6):
@@ -1021,9 +1249,12 @@ static void dump_machine(void)
 		       g_rcu_cpus[c].core_needs_qs ? 1 : 0,
 		       (int)g_rcu_cpus[c].cpu_no_qs.s,
 		       g_rcu_cpus[c].watching_snap, g_ct_watching[c]);
-	printf(" %llu %d %d\n",
+	printf(" %llu %d %d %d %ld %lu %ld\n",
 	       (unsigned long long)rcu_state.n_force_qs, g_poll_new,
-	       g_warn_count);
+	       g_warn_count, g_si_pending,
+	       (long)g_rcu_cpus[0].blimit,
+	       g_rcu_cpus[0].n_cbs_invoked,
+	       (long)g_rcu_cpus[0].qlen_last_fqs_check);
 }
 
 int main(int argc, char **argv)
@@ -1051,13 +1282,29 @@ int main(int argc, char **argv)
 		if (!line[0])
 			continue;
 		if (line[0] == '#') {
+			char nm[128], extra;
+
 			printf("%s\n", line);
-			if (strncmp(line, "# scenario-gp", 13) == 0) {
+			/* Grammar hardening (G-4b): a marker line is
+			 * EXACTLY "# scenario NAME" / "# scenario-gp
+			 * NAME" (one token after the keyword — the
+			 * `%c` probe must find no second token). A
+			 * comment line merely STARTING with "#
+			 * scenario" (a wrapped sentence) must NOT
+			 * reset: corpus gp-invoke-quantum lost its GP
+			 * boot to exactly such a line under the old
+			 * strncmp prefix test. Comment lines now only
+			 * echo. */
+			if (sscanf(line, "# scenario-gp %127s %c", nm,
+				   &extra) == 1) {
 				reset_scenario_gp();
 				g_gp_scenario = true;
-			} else if (strncmp(line, "# scenario", 10) == 0) {
+			} else if (sscanf(line, "# scenario %127s %c", nm,
+				     &extra) == 1) {
 				reset_scenario();
 				g_gp_scenario = false;
+			} else {
+				continue;
 			}
 			g_machine_touched = false;
 			op_i = 0;
@@ -1155,6 +1402,15 @@ int main(int argc, char **argv)
 				return 1;
 			}
 			g_ct_watching[(int)a] = (int)bb;
+		} else if (strcmp(op, "R") == 0) {
+			/* one RCU_SOFTIRQ dispatch + service on cpu0
+			 * (G-4b): the dispatch consumes the raise bit,
+			 * then the frozen rcu_core runs for the active
+			 * (cpu 0) rdp */
+			activate_cpu(0);
+			g_si_pending = 0;
+			rcu_core();
+			sync_back();
 		} else if (strcmp(op, "Q") == 0) {
 			/* the tick + core quiescence leg (design §4) */
 			if (a < 0 || a >= NUM_CPUS) {
@@ -1178,20 +1434,21 @@ int main(int argc, char **argv)
 		op_i++;
 	}
 	fclose(f);
-	if (g_nocb || g_invoke_core) {
-		fprintf(stderr, "BAD: nocb=%d invoke=%d\n", g_nocb,
-			g_invoke_core);
+	if (g_nocb) {
+		fprintf(stderr, "BAD: nocb=%d\n", g_nocb);
 		return 3;
 	}
 	if (g_poll_new || g_sr_complete || g_sr_put ||
 	    g_queue_work || g_exp_report || g_dump_blkd ||
-	    g_resched || g_irq_work || g_boost ||
+	    g_resched || g_irq_work || g_boost || g_dqs || g_kthread ||
+	    g_show_stalls ||
 	    rcu_state.gp_wake_seq) {
 		fprintf(stderr,
-			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d boost=%d wakeseq=%llu\n",
+			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d boost=%d dqs=%d kth=%d stalls=%d wakeseq=%llu\n",
 			g_poll_new, g_sr_complete, g_sr_put,
 			g_queue_work, g_exp_report, g_dump_blkd,
-			g_resched, g_irq_work, g_boost,
+			g_resched, g_irq_work, g_boost, g_dqs,
+			g_kthread, g_show_stalls,
 			(unsigned long long)rcu_state.gp_wake_seq);
 		return 3;
 	}

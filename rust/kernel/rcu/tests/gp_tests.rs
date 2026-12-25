@@ -44,6 +44,9 @@ fn boot() -> Boot {
         r.beenonline = true;
         r.cpu_no_qs_norm = true;
         r.iw_gp_seq = r.gp_seq.wrapping_sub(1);
+        r.blimit = DEFAULT_RCU_BLIMIT; // tree.c:4327 (rcu_cpu_blimit
+                                       // boot, G-4b — observable via
+                                       // the P `blimit` column)
     }
     b
 }
@@ -58,7 +61,7 @@ fn boot() -> Boot {
 fn request(b: &mut Boot, h: &mut RcuHead) {
     b.rdp[0].qlen_last_fqs_check = -(DEFAULT_RCU_QHIMARK);
     unsafe {
-        call_rcu(&mut b.rdp[0], h, Some(cb_a), false, &mut b.gp);
+        call_rcu(&mut b.rdp[0], h, Some(cb_a), false, true, &mut b.gp);
     }
 }
 
@@ -66,6 +69,30 @@ fn request(b: &mut Boot, h: &mut RcuHead) {
 fn q(gp: &mut Machine, rdp: &mut RcuData) {
     gp.rcu_qs(rdp);
     gp.check_quiescent_state(rdp);
+}
+
+/// The interpreter's `R` op (G-4b): ONE RCU_SOFTIRQ dispatch
+/// (consuming the raise bit) then the frozen `rcu_core` for cpu 0.
+fn r_op(b: &mut Boot) {
+    b.gp.si_pending = false;
+    b.gp.rcu_core(&mut b.rdp[0]);
+}
+
+// G-4b invoke-order model: the corpus V record's unit-level stand-in
+// — cb_log heads record their own identity when INVOKED (the oracle's
+// trace_rcu_invoke_callback position). Tests are single-threaded per
+// body; the thread_local keeps parallel test bodies isolated.
+thread_local! {
+    static INVOKED: std::cell::RefCell<Vec<*mut RcuHead>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn cb_log(h: *mut RcuHead) {
+    INVOKED.with(|v| v.borrow_mut().push(h));
+}
+
+fn take_invoked() -> Vec<*mut RcuHead> {
+    INVOKED.with(|v| core::mem::take(&mut *v.borrow_mut()))
 }
 
 /// One bare-`C` op: the fqs-loop EXIT gate -> rcu_gp_cleanup (the
@@ -217,14 +244,14 @@ fn kick_guard_is_strict_and_requests_the_next_gp() {
     rdp.qlen_last_fqs_check = 10 - DEFAULT_RCU_QHIMARK; // qlen+qhi = 10
     let mut hs: Vec<_> = (0..11).map(|_| head()).collect();
     for h in hs.iter_mut().take(10) {
-        unsafe { call_rcu(&mut rdp, &mut **h, Some(cb_a), false, &mut gp) };
+        unsafe { call_rcu(&mut rdp, &mut **h, Some(cb_a), false, true, &mut gp) };
     }
     assert_eq!(rdp.cblist.n_cbs(), 10); // the exact boundary
     assert_eq!(gp.note_calls, 0);
     assert_eq!(gp.state.gp_flags, 0);
     assert_eq!(gp.node.gp_seq_needed, 0);
     // One above the boundary fires the real machine.
-    unsafe { call_rcu(&mut rdp, &mut *hs[10], Some(cb_a), false, &mut gp) };
+    unsafe { call_rcu(&mut rdp, &mut *hs[10], Some(cb_a), false, true, &mut gp) };
     assert_eq!(gp.note_calls, 1);
     assert_eq!(gp.state.gp_flags, RCU_GP_FLAG_INIT);
     assert_eq!(gp.node.gp_seq_needed, 4);
@@ -357,4 +384,223 @@ fn fqs_kick_sets_the_flag_and_gp_fqs_clears_it() {
     );
     assert_eq!(b.gp.state.n_force_qs, 1);
     assert_eq!(b.gp.node.qsmask, 0b1110, "watchers are not saved-credited");
+}
+
+// ---- G-4b: the callback-invoke machinery (M-B.28) ----
+// These replays mirror corpus-gp scenarios through the production
+// entries (call_rcu + Machine methods); the byte-exact truth of the
+// same sequences is the differential (run.sh).
+
+#[test]
+fn eqs_enqueue_raises_the_softirq_bit() {
+    // gp-invoke-eqs-raise, the raise leg alone: an enqueue whose
+    // rcu_is_watching() env read is FALSE runs the frozen
+    // call_rcu_core's invoke_rcu_core() (tree.c:3068-3070) — with
+    // USE_SOFTIRQ the machine's raise bit (P `sw`) sets; nothing is
+    // invoked (P `invk` stays 0).
+    let mut b = boot();
+    assert!(!b.gp.si_pending);
+    let mut h = head();
+    unsafe {
+        call_rcu(
+            &mut b.rdp[0],
+            &mut *h,
+            Some(cb_log),
+            false,
+            false,
+            &mut b.gp,
+        );
+    }
+    assert!(b.gp.si_pending, "!rcu_is_watching enqueue must raise");
+    assert_eq!(b.rdp[0].n_cbs_invoked, 0);
+    assert_eq!(b.gp.seams.kthread, 0, "the !use_softirq leg is dead");
+    // A watching enqueue raises nothing (the retired always-true
+    // constant's replacement: the parameter IS the env read).
+    b.gp.si_pending = false;
+    let mut h2 = head();
+    unsafe {
+        call_rcu(
+            &mut b.rdp[0],
+            &mut *h2,
+            Some(cb_log),
+            false,
+            true,
+            &mut b.gp,
+        );
+    }
+    assert!(!b.gp.si_pending);
+}
+
+#[test]
+fn invoke_rcu_core_sets_the_raise_bit() {
+    // Frozen invoke_rcu_core (tree.c:2965-2973): use_softirq ≡ true
+    // (CONFIG_RCU_BOOST unset) — set the bit; the kthread else-leg
+    // (the retired fail-loud seam) stays at 0.
+    let mut b = boot();
+    b.gp.invoke_rcu_core();
+    assert!(b.gp.si_pending);
+    assert_eq!(b.gp.seams.kthread, 0);
+    // The R op's dispatch consumes the bit before serving (the
+    // interpreter clears it, then runs rcu_core).
+    b.gp.si_pending = false;
+    b.gp.rcu_core(&mut b.rdp[0]); // no callbacks: every leg inert
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 0);
+}
+
+#[test]
+fn do_batch_quantum_splits_invokes_and_re_raises() {
+    // gp-invoke-quantum end-to-end: GP1 (accelerate-leg request,
+    // NO kick — blimit STAYS 10) invokes cb0 and takes the qlen
+    // reset; 15 plain enqueues (guard false at qlen 0); GP2
+    // advances all 15 to DONE; then the QUANTUM: bl = max(10,
+    // 15>>7) = 10 with in_serving_softirq && !is_idle ⇒ EXACTLY 10
+    // invoked in DONE (FIFO) order, 5 RE-QUEUED DONE, and the
+    // re-raise leg sets the bit; R#4 drains the 5 and clears.
+    let mut b = boot();
+    assert_eq!(b.rdp[0].blimit, DEFAULT_RCU_BLIMIT); // the boot blimit
+    let mut hs: Vec<_> = (0..16).map(|_| head()).collect();
+    let ptrs: Vec<*mut RcuHead> = hs.iter_mut().map(|h| (&mut **h) as *mut RcuHead).collect();
+    // GP1 via the kick GUARD (W -10000 + E 0): guard TRUE with GP
+    // NOT in progress takes the accelerate leg — no kick, blimit
+    // untouched (the kick2 contrast below).
+    b.rdp[0].qlen_last_fqs_check = -DEFAULT_RCU_QHIMARK;
+    unsafe {
+        call_rcu(&mut b.rdp[0], ptrs[0], Some(cb_log), false, true, &mut b.gp);
+    }
+    assert_eq!(b.rdp[0].blimit, DEFAULT_RCU_BLIMIT, "accelerate != kick");
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    for c in 1..NUM_CPUS {
+        q(&mut b.gp, &mut b.rdp[c]);
+        q(&mut b.gp, &mut b.rdp[c]);
+    }
+    assert!(bare_c(&mut b.gp, &mut b.rdp[0])); // cb0 -> DONE
+                                               // R#1: invoke cb0; the qlen reset leg (n_cbs 0 && qlen != 0).
+    take_invoked();
+    r_op(&mut b);
+    assert_eq!(take_invoked(), vec![ptrs[0]]);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 1);
+    assert_eq!(b.rdp[0].qlen_last_fqs_check, 0, "the reset leg");
+    assert_eq!(b.rdp[0].n_force_qs_snap, b.gp.state.n_force_qs);
+    assert_eq!(b.rdp[0].cblist.n_cbs(), 0);
+    assert!(!b.gp.si_pending);
+    // 15 plain enqueues: the guard is FALSE (n_cbs <= qlen 0 +
+    // qhimark) — no kick, blimit stays 10.
+    for &p in &ptrs[1..16] {
+        unsafe {
+            call_rcu(&mut b.rdp[0], p, Some(cb_log), false, true, &mut b.gp);
+        }
+    }
+    assert_eq!(b.rdp[0].cblist.n_cbs(), 15);
+    assert_eq!(b.rdp[0].blimit, DEFAULT_RCU_BLIMIT);
+    // The pre-GP R (corpus op 26): the no-GP accelerate leg stamps
+    // all 15 (GP REQUEST) — but ready_cbs (DONE-only in this pin)
+    // is FALSE: NO batch, NO raise.
+    r_op(&mut b);
+    assert!(take_invoked().is_empty());
+    assert_eq!(b.gp.state.gp_flags & RCU_GP_FLAG_INIT, RCU_GP_FLAG_INIT);
+    assert!(!b.gp.si_pending);
+    // GP2 advances all 15 to DONE at cleanup.
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    for c in 1..NUM_CPUS {
+        q(&mut b.gp, &mut b.rdp[c]);
+        q(&mut b.gp, &mut b.rdp[c]);
+    }
+    assert!(bare_c(&mut b.gp, &mut b.rdp[0]));
+    assert_eq!(b.rdp[0].cblist.get_seglen(RCU_DONE_TAIL), 15);
+    // R#3 — the QUANTUM: stop at count >= bl = 10.
+    take_invoked();
+    r_op(&mut b);
+    assert_eq!(take_invoked(), ptrs[1..11], "FIFO invoke to the quantum");
+    assert_eq!(b.rdp[0].cblist.n_cbs(), 5, "the re-queued tail");
+    assert_eq!(b.rdp[0].cblist.get_seglen(RCU_DONE_TAIL), 5);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 11);
+    assert!(b.gp.si_pending, "the re-raise leg");
+    assert_eq!(b.rdp[0].blimit, DEFAULT_RCU_BLIMIT, "recovery gate FALSE");
+    // R#4: dispatch clears the bit; the 5 drain naturally (5 < bl,
+    // no stop); no callbacks remain -> no new raise.
+    take_invoked();
+    r_op(&mut b);
+    assert_eq!(take_invoked(), ptrs[11..16]);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 16);
+    assert_eq!(b.rdp[0].cblist.n_cbs(), 0);
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.rdp[0].qlen_last_fqs_check, 0, "reset leg inert");
+}
+
+#[test]
+fn do_batch_kick_raises_blimit_and_recovers() {
+    // gp-invoke-kick2: the mid-GP second enqueue over the guard
+    // takes the kick ELSE-leg (tree.c:3087-3095): blimit -> 10000,
+    // qlen <- n_cbs; the FQS sub-leg stays inert (n_force_qs == snap
+    // but first_pend == head — the single newest-cb hysteresis). At
+    // cleanup only cb0 (stamped BEFORE the GP) advances — advance is
+    // STRICT against the endval. R#1: ONE invoke (bl = 10000, no
+    // stop); the RECOVERY leg (blimit >= 10000 && n_cbs 1 <= 100)
+    // brings blimit back to 10; the qlen legs stay INERT (n_cbs 1:
+    // neither reset nor else-if) — qlen STAYS 2. R#2 (GP idle):
+    // accelerate REQUESTS and merges — ready_cbs FALSE, no batch.
+    let mut b = boot();
+    let mut h0 = head();
+    let mut h1 = head();
+    let mut h2 = head();
+    let p0 = &mut *h0 as *mut RcuHead;
+    b.rdp[0].qlen_last_fqs_check = -DEFAULT_RCU_QHIMARK;
+    unsafe {
+        call_rcu(
+            &mut b.rdp[0],
+            &mut *h0,
+            Some(cb_log),
+            false,
+            true,
+            &mut b.gp,
+        );
+    }
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    b.rdp[0].qlen_last_fqs_check = -DEFAULT_RCU_QHIMARK;
+    unsafe {
+        call_rcu(
+            &mut b.rdp[0],
+            &mut *h1,
+            Some(cb_log),
+            false,
+            true,
+            &mut b.gp,
+        );
+    }
+    assert_eq!(b.rdp[0].blimit, DEFAULT_MAX_RCU_BLIMIT, "the kick leg");
+    assert_eq!(b.rdp[0].qlen_last_fqs_check, 2);
+    assert_eq!(b.gp.state.n_force_qs, 0, "first_pend == head: no FQS");
+    assert_eq!(b.rdp[0].n_force_qs_snap, 0);
+    for c in 1..NUM_CPUS {
+        q(&mut b.gp, &mut b.rdp[c]);
+        q(&mut b.gp, &mut b.rdp[c]);
+    }
+    assert!(bare_c(&mut b.gp, &mut b.rdp[0]));
+    assert_eq!(b.rdp[0].cblist.get_seglen(RCU_DONE_TAIL), 1, "only cb0");
+    take_invoked();
+    r_op(&mut b);
+    assert_eq!(take_invoked(), vec![p0]);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 1);
+    assert_eq!(b.rdp[0].blimit, DEFAULT_RCU_BLIMIT, "the recovery leg");
+    assert_eq!(b.rdp[0].qlen_last_fqs_check, 2, "qlen legs inert");
+    assert!(!b.gp.si_pending, "DONE drained: no re-raise");
+    // E 2: the guard is FALSE (n_cbs 2 > qlen 2 + qhimark false).
+    unsafe {
+        call_rcu(
+            &mut b.rdp[0],
+            &mut *h2,
+            Some(cb_log),
+            false,
+            true,
+            &mut b.gp,
+        );
+    }
+    assert_eq!(b.rdp[0].blimit, DEFAULT_RCU_BLIMIT);
+    r_op(&mut b);
+    assert!(take_invoked().is_empty(), "ready_cbs false: no batch");
+    assert_eq!(b.rdp[0].n_cbs_invoked, 1);
+    assert_eq!(b.rdp[0].cblist.n_cbs(), 2);
+    assert_eq!(b.rdp[0].qlen_last_fqs_check, 2);
+    assert!(!b.gp.si_pending);
 }

@@ -2,11 +2,12 @@
 #
 # Replayed by BOTH the frozen-C oracle (tools/oracle/rcu/oracle_main.c,
 # out/corpus-gp.txt) and the Rust mirror interpreter
-# (rust/kernel/rcu/tests/oracle_dump.rs). `# scenario-gp NAME` resets
-# to the BOOT model (design rcu-grace-slice.md §5); every op of a GP
-# scenario is followed by the O/K records (the cblist, unchanged
-# grammar) + a P record (the machine: rcu_state + node[0] + the four
-# rdp GP fields + the fail-loud seam counters — see oracle_main.c).
+# (rust/kernel/rcu/tests/oracle_dump.rs). A `# scenario-gp NAME`
+# marker resets to the BOOT model (design rcu-grace-slice.md §5);
+# each GP-scenario op is followed by the O/K records (the cblist,
+# unchanged grammar) + a P record (the machine: rcu_state + node[0] +
+# the four rdp GP fields + the fail-loud seam counters — see
+# oracle_main.c).
 #
 # GRAMMAR additions (the C citations are the frozen fragments):
 #   G  the GP-kthread REQWAIT wake: call the FROZEN rcu_gp_init(); the
@@ -287,4 +288,155 @@ Q 2
 Q 3
 Q 3
 C
+# end
+
+# scenario-gp gp-invoke-basic
+# G-4b M-B.28. One cb enqueued OVER THE GUARD but BEFORE the GP
+# (the guard's !gp_in_progress branch: note + accelerate — NOT the
+# kick, so blimit STAYS 10 and qlen stays at the W value; only the
+# kick raises blimit, see gp-invoke-kick2). After C the cb sits in
+# DONE (the cleanup-advance leg, proven by gp-fqs-watch's seg0=1).
+# PREDICTIONS: R#1 dispatches (clears sw), runs rcu_core: check_qs
+# inert, advance leg inert (no PENDING cbs), the no-GP accel leg
+# inert (rest empty), ready_cbs TRUE -> rcu_do_batch: bl = max
+# (blimit=10, pending>>7=0); cb0 invoked (I record), list drains
+# naturally, seg0 1->0, n_cbs 0, invk 1; re-raise leg INERT (sw 0);
+# recovery leg INERT (blimit 10 >= 10000 false); qlen reset: count
+# 0 && qlen -10000 -> qlen 0, n_force_qs_snap re-armed. R#2: every
+# leg inert. An impl that always raises after a batch diverges.
+W -10000
+E 0
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+R
+# end
+
+# scenario-gp gp-invoke-kick2
+# Two pending cbs (the second E KICKS: blimit -> 10000, qlen -> 2;
+# gp-flags bit2 set, cleared by no one — no F op — cleanup consumes
+# it). C's cleanup-advance: cb0 (stamped BEFORE the GP started) goes
+# to DONE, cb1 (stamped ON the GP — its stamp EQUALS the bumped
+# endval) STAYS pending: advance is strict (s=[1 1 0 0]).
+# RESULTS: R#1 — advance leg gate: nextgp sees cb1's stamp == the
+# node gp_seq, poll_state_synchronize_rcu_full FALSE (an
+# advance-on-equal impl moves it and invokes BOTH: invk 2
+# diverges); do_batch: pending 1, bl = max(10000, 1>>7=0) = 10000
+# (bl > 100 arms the time gate — inert: local_clock 0 < tlimit
+# 3ms, jiffies 0 vs jlimit 4); ONE invoke (V 0:0 — the LIFO-extract
+# probe lives in gp-invoke-quantum), natural drain; invk 1;
+# RECOVERY LEG fires: blimit 10000->10 (n_cbs 1 <= qlowmark 100);
+# qlen reset INERT (n_cbs 1 != 0) AND the else-if 1 < 2-10000 false
+# — qlen STAYS 2; re-raise INERT (DONE empty, sw 0). E 2: the guard
+# is FALSE now (n_cbs 2 > qlen 2 + 10000 false): no note, no kick.
+# R#2 (GP idle): advance gate still FALSE (cb1 stamp == node
+# gp_seq); the no-GP leg calls rcu_accelerate_cbs_unlocked -> GP
+# REQUEST (flags 0->1, node gp_seq_needed up), its accelerate
+# MERGES the pending groups (s=[0 2 0 0]), and NO batch runs
+# (ready_cbs FALSE) — invk STAYS 1, V "-".
+W -10000
+E 0
+G
+W -10000
+E 1
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+E 2
+R
+# end
+
+# scenario-gp gp-invoke-quantum
+# The BATCH QUANTUM. GP1: cb0 enqueues BEFORE the GP (the guard's
+# note+accelerate leg — NO kick: blimit STAYS 10 throughout this
+# replay), G, Q-pairs, C advances cb0 to DONE. R#1 invokes cb0
+# (V 0:0, invk 1) and the qlen RESET leg fires (n_cbs 0 && qlen
+# -10000 != 0 -> 0). Then 15 plain enqueues (guard FALSE at every
+# step: n_cbs <= qlen 0 + 10000). R#2 accelerates all 15 (flags
+# INIT, needed), G, Q-pairs, C advances ALL 15 to DONE. RESULTS:
+# R#3: pending 15, bl = max(10, 15>>7=0) = 10 -> the softirq stop
+# fires at count >= bl && !is_idle: EXACTLY 10 invoked (V record
+# cb1..cb10 in ENQUEUE order — the LIFO-extract probe), the
+# remaining 5 RE-QUEUED to DONE (insert_done_cbs): seg0 15->5,
+# n_cbs 5, invk 11, and the re-raise leg RAISES (sw 0->1). blimit
+# stays 10 (recovery leg gated by blimit >= 10000: FALSE). qlen
+# unchanged (count 5 != 0; else-if 5 < 0-10000 false). R#4:
+# dispatch CLEARS sw (->0), invokes the remaining 5 (natural drain,
+# no stop), invk 16, seg0 0, no new raise; the reset leg INERT
+# (qlen already 0). A batch-all impl loses the 5-cb split and the
+# sw=1 sighting; a no-re-raise impl loses sw.
+W -10000
+E 0
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+E 1
+E 2
+E 3
+E 4
+E 5
+E 6
+E 7
+E 8
+E 9
+E 10
+E 11
+E 12
+E 13
+E 14
+E 15
+R
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+R
+# end
+
+# scenario-gp gp-invoke-eqs-raise
+# The other production RAISER: cpu0 itself in EQS (D 0 0), then a
+# plain enqueue. PREDICTIONS: E takes the frozen call_rcu_core
+# FIRST leg !rcu_is_watching() (the ct env bit0 = the same counter
+# as FQS watching) -> invoke_rcu_core -> sw 0->1, with NO note, NO
+# kick, flags 0, qlen untouched (guard false at n_cbs 1). R:
+# dispatch clears sw, the no-GP accel leg REQUESTS the GP (flags
+# 0->1), batch skipped (no DONE cbs, invk 0, no I record). G then
+# runs (flags INIT), Q-pairs, C advances cb0 (stamp 1, endval 4) to
+# DONE, R invokes it: invk 1, blimit STAYS 10 the whole scenario
+# (never kicked — vs gp-invoke-basic's 10000->10: the recovery leg
+# is not an unconditional set).
+D 0 0
+E 0
+R
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
 # end

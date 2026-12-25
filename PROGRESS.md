@@ -11,38 +11,45 @@ See docs/engineering/context.md for the workspace log and review gates.
 Range audits now use tools/tests/audit.py and the whole review scope in
 docs/engineering/ferrinux-impl/references/scope.md.
 
-**Active ID `grace`**. M-B.27 (G-4a of
-docs/design/rcu-grace-slice.md) landed FQS forcing + the watching-snap
-scan: the C harness runs the frozen rcu_gp_fqs, force_qs_rnp,
-rcu_watching_snap_save/recheck/in_eqs/stopped_since and the REAL
-rcu_force_quiescent_state (the g_fqs fail-loud seam retired — the
-call_rcu_core kick sets RCU_GP_FLAG_FQS, P-observable); new F (fqs
-wake + round) and D (context_tracking counter env, bit0) ops, per-cpu
-watching_snap/ct P columns, the seam column became n_force_qs, and
-resched_cpu/irq_work_queue_on/rcu_initiate_boost joined the fail-loud
-set. gp.rs mirrors them. 4 new scenarios: idle EQS save-credits (odd
-rdps stay un-noted), recheck credits a progressed ODD watcher
-(snap!=current, not parity), never-changing counters are NEVER
-credited (C stays gated), and the production kick sets the FQS flag
-that one F round clears. Dual corpora byte-identical x8: 5832 legacy
-+ 553 GP lines. Mutations M1 in_eqs parity flip, M2
-stopped_since->always-false, M3 dropped FQS-flag clear all detected in
-corpus-gp only; gp.rs reverted byte-identical. 31 rcu host tests
-(4 new FQS), workspace 1774; fmt/clippy clean for rcu+xarray. The
-M-B.26 G-1 grace machine (frozen gp_init/cleanup/note/qs, 7 tests,
-xarray env-global machine) underlies it; evidence at
+**Active ID `grace`**. M-B.28 (G-4b of
+docs/design/rcu-grace-slice.md) landed the callback-invoke machinery:
+the C harness runs the frozen rcu_core, rcu_do_batch,
+do_batch_check_time, invoke_rcu_core, rcu_check_gp_start_stall and the
+tree_plugin.h deferred-QS pair (7 fragments, 86 total); invoke_rcu_core
+retired from fail-loud to the RCU_SOFTIRQ raise-bit env model
+(g_si_pending; P tail gained the cpu0 columns sw blimit invk qlen);
+the new op R is ONE softirq dispatch + the frozen rcu_core on cpu0;
+call_rcu's !rcu_is_watching leg became reachable via a watching seam
+parameter (the D-op ct env read); rcu_do_batch's batch quantum,
+re-queue, blimit recovery (10000->10) and qlen-reset legs are OBSERVABLE
+through the new per-op V invoke record (the
+trace_rcu_invoke_callback position). Boot: GP resets set
+rdp->blimit=DEFAULT_RCU_BLIMIT (tree.c:4327). Corpus grammar hardened:
+markers are EXACTLY one-token `# scenario[-gp] NAME` in BOTH parsers
+(a wrapped comment silently legacy-reset quantum under the old prefix
+test — the corpus-gp DIFF-FAIL root cause); scenarios basic/kick2/
+quantum corrected to C-confirmed behavior. Dual corpora byte-identical
+x8: 8724 legacy + 1067 GP lines. Mutation probes M1 stop off-by-one,
+M2 stop leg dropped, M3 re-raise dropped, M4 qlen reset dropped,
+M5 recovery bound, M6 watching raise dropped, M7 invoke order reversed
+— all corpus-gp detected, reverted byte-identical. 35 rcu host tests
+(4 new G-4b replays: eqs raise, invoke_rcu_core bit, quantum 10/5
+split + FIFO V + re-raise, kick blimit recovery + strict advance),
+workspace 1778; fmt/clippy clean for rcu+xarray. M-B.27 G-4a FQS
+forcing and the M-B.26 G-1 grace machine underlie it; evidence at
+docs/evidence/grace/m28-invoke-machinery-20261225.log,
 docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py grace kernel/rcu/tree.c:2765-2854 rust/kernel/rcu/src/gp.rs:1286-1370 rust/kernel/rcu/tests/gp_tests.rs:252-360
+python3 tools/tests/context.py grace kernel/rcu/tree.c:2868-2932 rust/kernel/rcu/src/gp.rs:1665-1734 rust/kernel/rcu/tests/gp_tests.rs:452-571
 ```
 
 Keep reclaim, discard and downstream gates open.
-Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU per-task nesting and G-4b rcu_pending/rcu_core/rcu_do_batch; return when grace closes and the reclaim oracle reruns under it>. Grace closure
-needs G-2/G-3 (PREEMPT_RCU per-task nesting — scheduler) and G-4b
-(`rcu_pending`/`rcu_core`/`rcu_do_batch` invoke integration, then the
-consumer rechecks). IRQ depends on reclaim and flush
+Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing and G-4b callback-invoke machinery live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU per-task nesting and G-4c rcu_pending/tick; return when grace closes and the reclaim oracle reruns under it>. Grace closure
+needs G-2/G-3 (PREEMPT_RCU per-task nesting — scheduler), G-4c
+(`rcu_pending`/tick raise sources — the G-4b rcu_core/rcu_do_batch
+invoke machinery landed) and the consumer rechecks. IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU

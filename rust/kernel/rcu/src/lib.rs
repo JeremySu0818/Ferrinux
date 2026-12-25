@@ -196,8 +196,19 @@ pub const DEFAULT_RCU_QHIMARK: i64 = 10000;
 /// (`rdp->blimit = default_max_rcu_blimit`, tree.c:3092) — M-B.26.
 pub const DEFAULT_MAX_RCU_BLIMIT: i64 = 10000;
 
-/// The `struct rcu_data` fields the enqueue path
-/// (`__call_rcu_common` + `call_rcu_core`, kernel/rcu/tree.c:
+/// `DEFAULT_RCU_BLIMIT` (kernel/rcu/tree.c:417) — the `blimit`
+/// module-param's boot value (tree.c:420): the
+/// `IS_ENABLED(CONFIG_RCU_STRICT_GRACE_PERIOD) ? 1000 : 10` ternary
+/// resolves to 10 for the reference config (!RCU_STRICT);
+/// `rcu_cpu_starting` (tree.c:4327) boots every rdp's blimit to it,
+/// and `rcu_do_batch`'s recovery leg (G-4b) reinstates it.
+pub const DEFAULT_RCU_BLIMIT: i64 = 10;
+
+/// `DEFAULT_RCU_QLOMARK` (kernel/rcu/tree.c:423) — the `qlowmark`
+/// boot value (tree.c:424): the `rcu_do_batch` qlen-reset else-if's
+/// companion (G-4b).
+pub const DEFAULT_RCU_QLOMARK: i64 = 100;
+
 /// The `struct rcu_data` fields the enqueue path
 /// (`__call_rcu_common` + `call_rcu_core`, kernel/rcu/tree.c:
 /// 3059-3100/3150-3204) AND the grace-period machine (M-B.26 — the
@@ -213,6 +224,9 @@ pub struct RcuData {
     pub cblist: SegCbList,
     /// `qlen_last_fqs_check` (tree.h:213, `long`).
     pub qlen_last_fqs_check: i64,
+    /// `n_cbs_invoked` (tree.h:214, `unsigned long`) — accumulated
+    /// by `rcu_do_batch` (G-4b).
+    pub n_cbs_invoked: u64,
     /// `n_force_qs_snap` (tree.h:216, `unsigned long`).
     pub n_force_qs_snap: u64,
     /// `blimit` (tree.h:218, `long` — re-armed by the GP-kick branch,
@@ -285,6 +299,7 @@ impl RcuData {
         Self {
             cblist: SegCbList::zeroed(),
             qlen_last_fqs_check: 0,
+            n_cbs_invoked: 0,
             n_force_qs_snap: 0,
             blimit: 0,
             gp_seq: 0,
@@ -318,9 +333,12 @@ impl RcuData {
 /// the `call_rcu_core` branch :3202-3203) → `call_rcu_core`
 /// (tree.c:3059-3100: `rcutree_enqueue` :3062 (= segcblist_enqueue +
 /// the elided tracepoints), the `!rcu_is_watching()` →
-/// invoke_rcu_core gate (:3068-3070 — AT THIS PHASE ALWAYS WATCHING:
-/// the boot CPU in kernel context, dynticks idle never entered — the
-/// recorded constant), the irqs-disabled/offline return (:3072-3074
+/// invoke_rcu_core gate (:3068-3070 — G-4b: `rcu_is_watching()` is
+/// the ACTING CPU's context_tracking env read, the `watching`
+/// parameter — the C harness's `g_ct_watching[g_this_cpu] &
+/// CT_RCU_WATCHING`, the interpreter's `Runner.ct[0]`; M-B.26/27's
+/// always-watching constant retired, the raise leg now reachable),
+/// the irqs-disabled/offline return (:3072-3074
 /// — `irqs_disabled` the caller's captured state, the
 /// `local_irq_save(flags)` seam; `cpu_is_offline` ≡ false at this
 /// phase), the GP-kick guard (:3081-3082) whose BODY is the
@@ -349,6 +367,7 @@ pub unsafe fn call_rcu(
     head: *mut RcuHead,
     func: Option<fn(*mut RcuHead)>,
     irqs_disabled: bool,
+    watching: bool,
     gp: &mut gp::Machine,
 ) {
     // tree.c:3163-3165 — if (WARN_ON_ONCE(!func)) return; (avoid
@@ -392,8 +411,12 @@ pub unsafe fn call_rcu(
     // tracepoints elided).
     rdp.cblist.enqueue(head);
     // tree.c:3068-3070 — !rcu_is_watching() -> invoke_rcu_core():
-    // ALWAYS WATCHING at this phase (the header's recorded constant
-    // — invoke_rcu_core is the GP-slice softirq raise).
+    // G-4b — the `watching` parameter IS the context_tracking env
+    // read (the always-watching constant retired); an EQS-side
+    // enqueue raises the RCU_SOFTIRQ bit via the machine.
+    if !watching {
+        gp.invoke_rcu_core();
+    }
     // tree.c:3072-3074 — irqs disabled or cpu offline -> return.
     if irqs_disabled {
         return;

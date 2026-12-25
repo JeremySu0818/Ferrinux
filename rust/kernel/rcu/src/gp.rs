@@ -64,8 +64,9 @@
 //! mbs, the rcu_qs barrier and the cleanup root-node mb.
 
 use crate::{
-    rcu_seq_ctr, rcu_seq_snap, rcu_seq_state, GpPollState, RcuData, RcuGpSeq,
-    DEFAULT_MAX_RCU_BLIMIT, DEFAULT_RCU_QHIMARK, RCU_SEQ_STATE_MASK,
+    rcu_seq_ctr, rcu_seq_snap, rcu_seq_state, GpPollState, RcuCblist, RcuData, RcuGpSeq,
+    DEFAULT_MAX_RCU_BLIMIT, DEFAULT_RCU_BLIMIT, DEFAULT_RCU_QHIMARK, DEFAULT_RCU_QLOMARK,
+    RCU_DONE_TAIL, RCU_NEXT_READY_TAIL, RCU_SEQ_STATE_MASK,
 };
 use core::sync::atomic::{fence, Ordering};
 
@@ -291,8 +292,23 @@ pub struct SeamCounters {
     /// `start_poll_synchronize_rcu` (unreachable with an empty sr
     /// pool).
     pub poll_new: i64,
-    /// `invoke_rcu_core` (the rcu_core softirq raise).
-    pub invoke_core: i64,
+    /// `invoke_rcu_core_kthread` (G-4b: `use_softirq ≡ true` —
+    /// !CONFIG_RCU_BOOST boot value — makes the frozen
+    /// invoke_rcu_core's else-leg dead; the raise-bit path is the
+    /// live one and is OBSERVABLE, not a seam).
+    pub kthread: i64,
+    /// The PREEMPT_RCU deferred-QS legs (G-4b): the frozen
+    /// `rcu_preempt_deferred_qs`'s `rcu_defer_qs_clear`,
+    /// `set_need_resched_current` and
+    /// `rcu_preempt_deferred_qs_irqrestore` — the inner machinery is
+    /// G-2/G-3 (per-task `rcu_read_lock` nesting); the env reads
+    /// (`cpu_no_qs.b.exp`, `rcu_read_unlock_special.s`,
+    /// `rcu_preempt_depth()`) keep every leg inert here.
+    pub dqs: i64,
+    /// `show_rcu_gp_kthreads` (tree_stall.h — the frozen
+    /// `rcu_check_gp_start_stall`'s tail; gated behind
+    /// CONFIG_PROVE_RCU (config-off) in the caller's first condition).
+    pub show_stalls: i64,
     /// `dump_blkd_tasks` (tree_stall diagnostics — unreachable with
     /// the empty blkd list).
     pub dump_blkd: i64,
@@ -312,10 +328,14 @@ impl SeamCounters {
     /// The all-quiet constant (const-constructible —
     /// [`Machine::new`] is `const` for the payload's env globals).
     /// G-4a retired `fqs` (rcu_force_quiescent_state is the REAL
-    /// body since M-B.27).
+    /// body since M-B.27); G-4b retired `invoke_core` (the frozen
+    /// invoke_rcu_core is live: it raises the softirq bit, visible
+    /// in the P record).
     pub const ZERO: Self = Self {
         poll_new: 0,
-        invoke_core: 0,
+        kthread: 0,
+        dqs: 0,
+        show_stalls: 0,
         dump_blkd: 0,
         resched: 0,
         irq_work: 0,
@@ -358,6 +378,23 @@ pub const WARN_SITE_STOPPED_SINCE_EQS: u32 = 13;
 pub const WARN_SITE_RECHECK_OFFLINE: u32 = 14;
 /// `rcu_gp_fqs`'s `WARN_ON_ONCE(nr_fqs > 3)` (tree.c:2062).
 pub const WARN_SITE_GP_FQS_NR: u32 = 15;
+/// `rcu_do_batch`'s `WARN_ON_ONCE(count == 0 && !empty)`
+/// (tree.c:2709, the G-4b double-call_rcu diagnostic).
+pub const WARN_SITE_BATCH_ZERO_NOTEMPTY: u32 = 16;
+/// `rcu_do_batch`'s `WARN_ON_ONCE(!IS_ENABLED(CONFIG_RCU_NOCB_CPU)
+/// && count != 0 && empty)` (tree.c:2710).
+pub const WARN_SITE_BATCH_NONZERO_EMPTY: u32 = 17;
+/// `rcu_do_batch`'s `WARN_ON_ONCE(count == 0 &&
+/// rcu_segcblist_n_segment_cbs(...))` (tree.c:2712).
+pub const WARN_SITE_BATCH_ZERO_SEGLEN: u32 = 18;
+/// `rcu_do_batch`'s `WARN_ON_ONCE(!empty && !
+/// rcu_segcblist_n_segment_cbs(...))` (tree.c:2713).
+pub const WARN_SITE_BATCH_NOTEMPTY_ZEROSEG: u32 = 19;
+/// `rcu_core`'s `WARN_ON_ONCE(!rdp->beenonline)` (tree.c:2874).
+/// Inert corpus-wide: GP scenarios boot beenonline=true and the
+/// legacy grammar has no `R` op; modeled for mirror completeness
+/// (the frozen rcu_core fragment carries the callsite).
+pub const WARN_SITE_CORE_NOT_ONLINE: u32 = 20;
 
 /// The grace-period machine: `rcu_state` + the single `rcu_node` +
 /// the environment constants + the seam counters. The per-CPU GP
@@ -374,6 +411,21 @@ pub struct Machine {
     pub node: RcuNode,
     /// `qhimark` (tree.c:422, default `DEFAULT_RCU_QHIMARK`).
     pub qhimark: i64,
+    /// `qlowmark` (tree.c:424, default `DEFAULT_RCU_QLOMARK`) — the
+    /// rcu_do_batch blimit-recovery gate (G-4b).
+    pub qlowmark: i64,
+    /// `rcu_divisor` (tree.c:438, boot 7) — the rcu_do_batch
+    /// `pending >> div` quantum boost (G-4b).
+    pub rcu_divisor: i64,
+    /// `rcu_resched_ns` (tree.c:442, boot 3 ms) — the rcu_do_batch
+    /// time-limit window (G-4b; inert under the local_clock/jiffies
+    /// env constants but carried for the clamp arithmetic).
+    pub rcu_resched_ns: i64,
+    /// The RCU_SOFTIRQ raise bit (G-4b): the env state
+    /// `raise_softirq(RCU_SOFTIRQ)` sets via the frozen
+    /// `invoke_rcu_core` and the interpreter's `R` op (one softirq
+    /// dispatch) clears; the P record's `sw` column.
+    pub si_pending: bool,
     /// `seq_gpwrap_lag` (tree.c:777 default `ULONG_MAX / 4`; the
     /// module-param write path never exercised).
     pub seq_gpwrap_lag: u64,
@@ -400,6 +452,48 @@ const JIFFIES: u64 = 0;
 const TILL_STALL: u64 = 21;
 /// `PER_RCU_NODE_PERIOD` (tree.c:213).
 const PER_RCU_NODE_PERIOD: i64 = 3;
+/// `NSEC_PER_MSEC` / `NSEC_PER_SEC` / `HZ` (env: CONFIG_HZ=1000) —
+/// the G-4b `npj = NSEC_PER_SEC / HZ` and the `rcu_resched_ns`
+/// clamp bounds (rcu_do_batch, tree.c:2605-2612).
+const NSEC_PER_MSEC: i64 = 1_000_000;
+const NSEC_PER_SEC: i64 = 1_000_000_000;
+/// `npj` (the npj the frozen rcu_do_batch computes from the HZ env).
+const NPJ: i64 = 1_000_000;
+/// `local_clock()` — the env constant 0 (the harness's
+/// `#define local_clock() (0ULL)`): rcu_do_batch's 3 ms window
+/// never expires (G-4b).
+const LOCAL_CLOCK: i64 = 0;
+/// `use_softirq` — the !CONFIG_RCU_BOOST boot value (tree.c): the
+/// LIVE leg of the frozen invoke_rcu_core (G-4b).
+const USE_SOFTIRQ: bool = true;
+/// `in_serving_softirq()` — the recorded TRUE phase constant: the
+/// ONLY rcu_do_batch consumer in the oracle is the `R` op, a softirq
+/// DISPATCH of rcu_core (the rcuc-kthread else-legs are dead; G-4b,
+/// superseding M-B.27's false — no batch ran then).
+const IN_SERVING_SOFTIRQ: bool = true;
+/// `need_resched()` — the acting context (the driver) never needs a
+/// resched (G-4b quantum-stop first disjunct).
+const NEED_RESCHED: bool = false;
+/// `is_idle_task(current)` — current is the driver, never the idle
+/// task (the quantum-stop second disjunct, always true).
+const IS_IDLE_TASK: bool = false;
+/// `rdp->rcu_cpu_kthread_status == RCU_KTHREAD_RUNNING` — never:
+/// no rcuc kthread exists at this phase (the G-4b dead-leg
+/// conjunct).
+const KTHREAD_RUNNING: bool = false;
+/// `rcu_scheduler_fully_active` — the boot value (set in rcu_init):
+/// rcu_core's do_batch gate (G-4b).
+const SCHEDULER_FULLY_ACTIVE: bool = true;
+/// `IS_ENABLED(CONFIG_PREEMPT_COUNT)` — the harness's config model
+/// is 0 for every `IS_ENABLED(cfg)` (changing it would disturb the
+/// verified G-1 preempt-leg outcomes: the deferred-QS branch below
+/// resolves through its ELSE-IF with the env-false
+/// `rcu_preempt_need_deferred_qs` — outcome-equivalent to the pin's
+/// branch-1 no-op for this env; recorded in design §7).
+const CONFIG_PREEMPT_COUNT: bool = false;
+/// `IS_ENABLED(CONFIG_RCU_DOUBLE_CHECK_CB_TIME)` — config 0 (the
+/// rcu_do_batch time-limit jiffies term, G-4b).
+const CONFIG_RCU_DOUBLE_CHECK_CB_TIME: bool = false;
 
 /// `rcu_seq_start` (kernel/rcu/rcu.h:103-108) — pure form: the
 /// callsite supplies the WARN site id (the C's ONCE flag is a
@@ -432,6 +526,10 @@ impl Machine {
             state: RcuState::zeroed(),
             node: RcuNode::zeroed(),
             qhimark: DEFAULT_RCU_QHIMARK,
+            qlowmark: DEFAULT_RCU_QLOMARK,
+            rcu_divisor: 7,
+            rcu_resched_ns: 3 * NSEC_PER_MSEC,
+            si_pending: false,
             seq_gpwrap_lag: u64::MAX / 4,
             rcu_num_nodes: 1,
             seams: SeamCounters::ZERO,
@@ -465,6 +563,10 @@ impl Machine {
         self.state = RcuState::zeroed();
         self.node = RcuNode::zeroed();
         self.qhimark = DEFAULT_RCU_QHIMARK;
+        self.qlowmark = DEFAULT_RCU_QLOMARK;
+        self.rcu_divisor = 7;
+        self.rcu_resched_ns = 3 * NSEC_PER_MSEC;
+        self.si_pending = false;
         self.seq_gpwrap_lag = u64::MAX / 4;
         self.rcu_num_nodes = 1;
         self.seams = SeamCounters::default();
@@ -1169,12 +1271,18 @@ impl Machine {
         }
     }
 
-    /// `invoke_rcu_core` (the fail-loud softirq-raise seam,
-    /// unreachable while `rcu_is_watching() ≡ true` — the recorded
-    /// phase constant).
-    #[allow(dead_code)]
-    fn invoke_rcu_core(&mut self) {
-        self.seams.invoke_core += 1;
+    /// `invoke_rcu_core` (tree.c:2965-2973) — live since G-4b (the
+    /// G-1 fail-loud seam retired): `cpu_online(smp_processor_id())
+    /// ≡ true` (the acting CPU), `use_softirq ≡ true` → the observable
+    /// raise of the RCU_SOFTIRQ bit ([`Machine::si_pending`], the P
+    /// record's `sw` column); the kthread else-leg is the
+    /// fail-loud seam (dead with the config's boot value).
+    pub fn invoke_rcu_core(&mut self) {
+        if USE_SOFTIRQ {
+            self.si_pending = true;
+        } else {
+            self.seams.kthread += 1; // invoke_rcu_core_kthread
+        }
     }
 
     // ---- G-4a FQS forcing (design rcu-grace-slice.md §7) ----
@@ -1364,6 +1472,258 @@ impl Machine {
         self.state.gp_flags |= RCU_GP_FLAG_FQS;
         // rcu_gp_kthread_wake: gp_kthread ≡ NULL — the real body's
         // `!t` early return (gp_wake_seq stays 0, the P column).
+    }
+
+    // ---- G-4b callback invoke (design rcu-grace-slice.md §7) ----
+
+    /// `rcu_preempt_need_deferred_qs` (tree_plugin.h:600-605) — the
+    /// env reads: `rcu_data.cpu_no_qs.b.exp` is pinned false (no
+    /// expedited GP at this phase), the acting task's
+    /// `rcu_read_unlock_special.s` has NO model until G-2/G-3
+    /// (per-task `rcu_read_lock` nesting), and `rcu_preempt_depth()
+    /// ≡ 0` (the acting task — the driver — holds no read-side
+    /// critical section): the disjunction is false.
+    fn preempt_need_deferred_qs() -> bool {
+        false
+    }
+
+    /// `rcu_preempt_deferred_qs` (tree_plugin.h:614-648) — the
+    /// CONFIG_PREEMPT_COUNT branch's callee (config-0 here, see
+    /// [`CONFIG_PREEMPT_COUNT`]). The `rcu_preempt_depth() > 0`
+    /// `rcu_defer_qs_clear` re-arm leg is env-inert (depth 0) and
+    /// the `rcu_preempt_deferred_qs_irqrestore` body is G-2/G-3
+    /// territory — the `dqs` seam witnesses either sighting.
+    fn preempt_deferred_qs(&mut self) {
+        if !Self::preempt_need_deferred_qs() {
+            return; // depth ≡ 0 → the defer_qs_clear leg inert.
+        }
+        self.seams.dqs += 1; // rcu_preempt_deferred_qs_irqrestore
+    }
+
+    /// `rcu_check_gp_start_stall` (tree_stall.h:1017-1068) — the
+    /// body's first compound condition `!IS_ENABLED
+    /// (CONFIG_PROVE_RCU) || ...` is TRUE for this config (the
+    /// harness's `IS_ENABLED(cfg) ≡ 0`): the frozen body returns
+    /// before the `static atomic_t warned`, the gpssdelay aging and
+    /// the `WARN_ON(1)` + `show_rcu_gp_kthreads` tail — the
+    /// `show_stalls` seam witnesses that (unreachable) tail only.
+    fn check_gp_start_stall(&self) {
+        // The `gpssdelay` operand
+        // (rcu_jiffies_till_stall_check() = TILL_STALL) is never
+        // evaluated: config early return.
+    }
+
+    /// `rcu_do_batch_check_time` (tree.c:2558-2567) — the env
+    /// substitutions are `local_clock() ≡ 0`, `jiffies ≡ 0` and
+    /// [`CONFIG_RCU_DOUBLE_CHECK_CB_TIME`] ≡ false: with
+    /// `tlimit != 0` the final `local_clock() >= tlimit` never holds
+    /// and with `tlimit == 0` the first conjunct fails — the frozen
+    /// expression still mirrors in full.
+    fn do_batch_check_time(count: i64, tlimit: i64, jlimit_check: bool, jlimit: u64) -> bool {
+        tlimit != 0
+            && ((count & 31) == 0
+                || (CONFIG_RCU_DOUBLE_CHECK_CB_TIME
+                    && jlimit_check
+                    && Self::time_after(JIFFIES, jlimit)))
+            && LOCAL_CLOCK >= tlimit
+    }
+
+    /// `rcu_do_batch` (tree.c:2573-2719) — G-4b, reached ONLY from
+    /// [`Machine::rcu_core`] (the `R` op's frozen body). The batch
+    /// quantum, the re-queue/recovery/qlen-reset tail and the four
+    /// double-call_rcu diagnostics mirror with the recorded env:
+    /// `in_serving_softirq() ≡ true` (a softirq DISPATCH),
+    /// `need_resched() ≡ false`, `is_idle_task(current) ≡ false`,
+    /// `local_clock() ≡ 0`, `jiffies ≡ 0`, `HZ = 1000`. The invoke
+    /// leg is the pin's `WRITE_ONCE(rhp->func, 0L); f(rhp)` — the
+    /// head's recorded function pointer runs (the oracle callbacks
+    /// log the invocation at the `trace_rcu_invoke_callback`
+    /// position, the dump's V record).
+    pub fn rcu_do_batch(&mut self, rdp: &mut RcuData) {
+        // :2589-2597 "If no callbacks are ready, just return." (the
+        // zero-batch start/end traces elided).
+        if !rdp.cblist.ready_cbs() {
+            return;
+        }
+        // :2610 rcu_nocb_lock_irqsave: the env lock; :2611
+        // WARN_ON_ONCE(cpu_is_offline): env false.
+        // :2612 the DONE-segment pending count ("Leave the callback
+        // counts" — extract does not touch len; the add_len(-count)
+        // below does).
+        let pending = rdp.cblist.get_seglen(RCU_DONE_TAIL);
+        // :2613-2614 the divisor clamp (sizeof(long)*8 - 2 = 62).
+        let div = if self.rcu_divisor < 0 {
+            7
+        } else if self.rcu_divisor > 62 {
+            62
+        } else {
+            self.rcu_divisor
+        };
+        // :2615 the quantum.
+        let bl = rdp.blimit.max(pending >> div);
+        // :2616-2625 the time-limit gate: the kthread status never
+        // equals RCU_KTHREAD_RUNNING (no rcuc kthread) and the
+        // config leg is false, so only `bl > 100` arms it (the
+        // kick-raised blimit — corpus gp-invoke-kick2; the window
+        // itself is inert per LOCAL_CLOCK/JIFFIES above).
+        let mut tlimit: i64 = 0;
+        let mut jlimit_check = false;
+        let mut jlimit: u64 = 0;
+        if (IN_SERVING_SOFTIRQ || KTHREAD_RUNNING) && (CONFIG_RCU_DOUBLE_CHECK_CB_TIME || bl > 100)
+        {
+            let rrn = self.rcu_resched_ns.clamp(NSEC_PER_MSEC, NSEC_PER_SEC);
+            tlimit = LOCAL_CLOCK + rrn;
+            jlimit = JIFFIES.wrapping_add(((rrn + NPJ + 1) / NPJ) as u64);
+            jlimit_check = true;
+        }
+        // :2628-2630 extract the ready callbacks; the offloaded
+        // qlen leg (:2629-2630) is rcu_rdp_is_offloaded ≡ false.
+        let mut rcl = RcuCblist::zeroed(); // RCU_CBLIST_INITIALIZER(rcl)
+        rcl.init();
+        // SAFETY: rcl is a freshly initialized extract target and
+        // rdp's cblist is initialized (ready_cbs was TRUE — enabled)
+        // — the extract_done_cbs contract above.
+        unsafe { rdp.cblist.extract_done_cbs(&mut rcl) };
+        // :2636-2651 "Invoke callbacks" (tick_dep env no-ops, the
+        // debug/lockdep/trace calls elided).
+        let mut count: i64 = 0;
+        let mut rhp = rcl.dequeue();
+        while !rhp.is_null() {
+            count += 1;
+            // :2648-2651 WRITE_ONCE(rhp->func, (rcu_callback_t)
+            // 0L); f(rhp) — a NULL func never enqueues (call_rcu's
+            // WARN_ON_ONCE(!func) return), so the take's Option is
+            // always Some for invoked heads.
+            // SAFETY: rhp is the live head of rcl's own extracted
+            // chain (the dequeue invariant) — a valid RcuHead.
+            let f = unsafe { (*rhp).func.take() };
+            if let Some(f) = f {
+                f(rhp);
+            }
+            // :2658-2682 the stop legs. The in_serving_softirq
+            // branch is LIVE (the R op): the quantum stop is
+            // `count >= bl && (need_resched || !is_idle)`.
+            if IN_SERVING_SOFTIRQ {
+                if count >= bl && (NEED_RESCHED || !IS_IDLE_TASK) {
+                    break;
+                }
+                if Self::do_batch_check_time(count, tlimit, jlimit_check, jlimit) {
+                    break;
+                }
+            } else {
+                // :2667-2682 the rcuc/rcuoc-context branch:
+                // local_bh/cond_resched are env no-ops and its
+                // break is gated by rcu_cpu_kthread_status ==
+                // RCU_KTHREAD_RUNNING — never true (no rcuc kthread
+                // exists; the rcu_cpu_has_work write is dead). The
+                // kthread seam witnesses a sighting.
+                self.seams.kthread += 1;
+            }
+            rhp = rcl.dequeue();
+        }
+        // :2685-2692 counts and re-queue of the unconsumed tail.
+        rdp.n_cbs_invoked += count as u64; // :2686
+                                           // trace_rcu_batch_end elided.
+                                           // SAFETY: both lists initialized; rcl holds the un-consumed
+                                           // remainder of the same extract (the insert_done_cbs
+                                           // contract).
+        unsafe { rdp.cblist.insert_done_cbs(&mut rcl) };
+        rdp.cblist.add_len(-count);
+        // :2695-2704 `count` REASSIGNED to n_cbs: the recovery and
+        // qlen-reset gates test the REMAINING backlog, not the
+        // invoked count.
+        let count = rdp.cblist.n_cbs();
+        if rdp.blimit >= DEFAULT_MAX_RCU_BLIMIT && count <= self.qlowmark {
+            rdp.blimit = DEFAULT_RCU_BLIMIT; // the boot blimit (tree.c:420).
+        }
+        if count == 0 && rdp.qlen_last_fqs_check != 0 {
+            rdp.qlen_last_fqs_check = 0;
+            rdp.n_force_qs_snap = self.state.n_force_qs;
+        } else if count < rdp.qlen_last_fqs_check - self.qhimark {
+            rdp.qlen_last_fqs_check = count;
+        }
+        // :2710-2715 the double-call_rcu diagnostics (the
+        // !IS_ENABLED(CONFIG_RCU_NOCB_CPU) conjunct is config
+        // TRUE).
+        let empty = rdp.cblist.is_empty();
+        let nseg = rdp.cblist.n_segment_cbs();
+        if count == 0 && !empty {
+            self.warn_once(WARN_SITE_BATCH_ZERO_NOTEMPTY);
+        }
+        if count != 0 && empty {
+            self.warn_once(WARN_SITE_BATCH_NONZERO_EMPTY);
+        }
+        if count == 0 && nseg != 0 {
+            self.warn_once(WARN_SITE_BATCH_ZERO_SEGLEN);
+        }
+        if !empty && nseg == 0 {
+            self.warn_once(WARN_SITE_BATCH_NOTEMPTY_ZEROSEG);
+        }
+        // :2717-2719 rcu_nocb_unlock + tick_dep_clear: env no-ops.
+    }
+
+    /// `rcu_core` (tree.c:2868-2932) — G-4b. The interpreter's `R`
+    /// op runs ONE RCU_SOFTIRQ dispatch (clearing the raise bit)
+    /// then this frozen body for the acting cpu's rdp (the C's
+    /// `raw_cpu_ptr(&rcu_data)` under the harness's cpu-0
+    /// activation).
+    pub fn rcu_core(&mut self, rdp: &mut RcuData) {
+        // :2874-2875 cpu_is_offline ≡ false (no early return); the
+        // WARN_ON_ONCE(!beenonline) callsite is modeled — boot
+        // beenonline=true makes it inert corpus-wide, but the
+        // frozen fragment carries it.
+        if !rdp.beenonline {
+            self.warn_once(WARN_SITE_CORE_NOT_ONLINE);
+        }
+        // :2879-2885 the deferred-QS pair: IS_ENABLED
+        // (CONFIG_PREEMPT_COUNT) ≡ 0 selects the ELSE-IF (the pin's
+        // branch-1 with a real PREEMPT_COUNT build reaches the same
+        // no-op for this env — `rcu_preempt_depth() ≡ 0`, no special
+        // — recorded in design §7); the else-if body's
+        // guard(irqsave) + set_need_resched_current is the dqs seam.
+        if CONFIG_PREEMPT_COUNT {
+            self.preempt_deferred_qs();
+        } else if Self::preempt_need_deferred_qs() {
+            self.seams.dqs += 1; // set_need_resched_current
+        }
+        // :2887 "Update RCU state based on any recent quiescent
+        // states."
+        self.check_quiescent_state(rdp);
+        // :2890-2905 "Advance callbacks if an expedited GP has
+        // completed." — rcu_rdp_is_offloaded ≡ false; the env
+        // trylock always succeeds; rcu_gp_kthread_wake keeps
+        // gp_wake_seq 0 (no kthread).
+        if rdp.cblist.is_enabled() {
+            if let Some(gs) = rdp.cblist.nextgp() {
+                if self.poll_state().poll_full(&gs) {
+                    let needwake = self.advance_cbs(rdp);
+                    if needwake {
+                        self.kthread_wake();
+                    }
+                }
+            }
+        }
+        // :2907-2913 "No grace period and unregistered callbacks?"
+        if !self.gp_in_progress()
+            && rdp.cblist.is_enabled()
+            && !rdp.cblist.restempty(RCU_NEXT_READY_TAIL)
+        {
+            self.accelerate_cbs_unlocked(rdp);
+        }
+        // :2915 the GP-start stall witness (config early return).
+        self.check_gp_start_stall();
+        // :2917-2924 "If there are callbacks ready, invoke them."
+        if rdp.cblist.ready_cbs() && SCHEDULER_FULLY_ACTIVE {
+            self.rcu_do_batch(rdp);
+            // "Re-invoke RCU core processing if there are callbacks
+            // remaining." — the RAISE-BIT leg (the P `sw` column).
+            if rdp.cblist.ready_cbs() {
+                self.invoke_rcu_core();
+            }
+        }
+        // :2926-2932 do_nocb_deferred_wakeup ≡ the !NOCB no-op; the
+        // CONFIG_RCU_STRICT_GRACE_PERIOD queue_work leg is config-0
+        // (strict_work is never touched).
     }
 }
 

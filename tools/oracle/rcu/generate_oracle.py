@@ -295,6 +295,30 @@ FRAGMENTS = [
     ("force_quiescent_state", "func",
      "void rcu_force_quiescent_state(void)", 0, TREE_C, None,
      "RCU_GP_FLAG_FQS"),
+    # --- G-4b callback invoke (design rcu-grace-slice.md §7): the
+    #     softirq-served rcu_core + the batch invoker + the RAISE leg
+    #     (invoke_rcu_core retires from fail-loud to the raise-bit
+    #     env model) + the config-inert start-stall guard + the
+    #     PREEMPT_RCU deferred-QS guards (inner body stays the
+    #     g_dqs fail-loud seam — G-2/G-3 territory).
+    ("do_batch_check_time", "func",
+     "static bool rcu_do_batch_check_time(long count, long tlimit,",
+     0, TREE_C, None, "local_clock"),
+    ("do_batch", "func", "static void rcu_do_batch(struct rcu_data *rdp)",
+     0, TREE_C, None, "rcu_segcblist_extract_done_cbs"),
+    ("core", "func", "static __latent_entropy void rcu_core(void)", 0,
+     TREE_C, None, "rcu_check_gp_start_stall"),
+    ("invoke_rcu_core", "func", "static void invoke_rcu_core(void)", 1,
+     TREE_C, None, "raise_softirq"),
+    ("check_gp_start_stall", "func",
+     "static void rcu_check_gp_start_stall(struct rcu_node *rnp, const unsigned long gpssdelay)",
+     0, TREE_STALL_H, None, "PROVE_RCU"),
+    ("preempt_need_deferred_qs", "func",
+     "static notrace bool rcu_preempt_need_deferred_qs(struct task_struct *t)",
+     0, TREEP_H, None, "rcu_read_unlock_special"),
+    ("preempt_deferred_qs", "func",
+     "notrace void rcu_preempt_deferred_qs(struct task_struct *t)", 0,
+     TREEP_H, None, "rcu_preempt_deferred_qs_irqrestore"),
     # --- tree_stall.h (CONFIG_RCU_STALL_COMMON=y — real bookkeeping).
     ("stall_check_time", "func",
      "static void record_gp_stall_check_time(void)", 0, TREE_STALL_H,

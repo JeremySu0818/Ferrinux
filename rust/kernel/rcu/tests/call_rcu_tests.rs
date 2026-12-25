@@ -44,7 +44,7 @@ fn first_call_inits_the_disabled_cblist_and_enqueues() {
     let mut rdp = RcuData::zeroed();
     assert!(!rdp.cblist.is_enabled());
     let mut h = head();
-    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), false, &mut m) };
+    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), false, true, &mut m) };
     assert!(rdp.cblist.is_enabled());
     assert_eq!(rdp.cblist.n_cbs(), 1);
     assert_eq!(rdp.cblist.get_seglen(RCU_NEXT_TAIL), 1);
@@ -65,6 +65,7 @@ fn enqueues_are_fifo_with_func_stored() {
                 &mut **h,
                 if i == 1 { Some(cb_b) } else { Some(cb_a) },
                 false,
+                true,
                 &mut m,
             );
         }
@@ -89,13 +90,13 @@ fn null_func_returns_without_enqueuing() {
     let mut m = Machine::new();
     let mut rdp = RcuData::zeroed();
     let mut h = head();
-    unsafe { call_rcu(&mut rdp, &mut *h, None, false, &mut m) };
+    unsafe { call_rcu(&mut rdp, &mut *h, None, false, true, &mut m) };
     // Nothing enqueued; the cblist stays untouched (never even
     // init'd); the head's fields were NOT written.
     assert_eq!(cblist_state(&rdp.cblist), (0, [0, 0, 0, 0], false, true));
     assert!(h.func.is_none());
     // And a subsequent REAL call works normally.
-    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), false, &mut m) };
+    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), false, true, &mut m) };
     assert_eq!(rdp.cblist.n_cbs(), 1);
 }
 
@@ -108,10 +109,10 @@ fn disabled_nonempty_cblist_drops_through_without_reinit() {
     let mut rdp = RcuData::zeroed();
     rdp.cblist.init();
     let mut h0 = head();
-    unsafe { call_rcu(&mut rdp, &mut *h0, Some(cb_a), false, &mut m) };
+    unsafe { call_rcu(&mut rdp, &mut *h0, Some(cb_a), false, true, &mut m) };
     rdp.cblist.disable();
     let mut h1 = head();
-    unsafe { call_rcu(&mut rdp, &mut *h1, Some(cb_a), false, &mut m) };
+    unsafe { call_rcu(&mut rdp, &mut *h1, Some(cb_a), false, true, &mut m) };
     assert!(!rdp.cblist.is_enabled()); // NOT re-inited
     assert_eq!(rdp.cblist.n_cbs(), 2);
     assert_eq!(rdp.cblist.get_seglen(RCU_NEXT_TAIL), 2);
@@ -128,7 +129,7 @@ fn irqs_disabled_gates_the_kick_guard() {
     let mut rdp = RcuData::zeroed();
     rdp.qlen_last_fqs_check = -(DEFAULT_RCU_QHIMARK); // guard: n_cbs > 0
     let mut h = head();
-    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), true, &mut m) };
+    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), true, true, &mut m) };
     assert_eq!(rdp.cblist.n_cbs(), 1); // enqueued anyway
     assert_eq!(m.note_calls, 0); // gated before the guard
                                  // Same state, irqs enabled: the guard fires and — M-B.26 — the
@@ -141,7 +142,7 @@ fn irqs_disabled_gates_the_kick_guard() {
     let mut rdp2 = RcuData::zeroed();
     rdp2.qlen_last_fqs_check = -(DEFAULT_RCU_QHIMARK);
     let mut h2 = head();
-    unsafe { call_rcu(&mut rdp2, &mut *h2, Some(cb_a), false, &mut m2) };
+    unsafe { call_rcu(&mut rdp2, &mut *h2, Some(cb_a), false, true, &mut m2) };
     assert_eq!(m2.note_calls, 1);
     assert_eq!(m2.state.gp_flags, gp::RCU_GP_FLAG_INIT);
     assert_eq!(m2.node.gp_seq_needed, 4);
@@ -159,7 +160,7 @@ fn kick_guard_is_strict_greater_than() {
     // Synthetic seglen bump (the guard reads n_cbs only):
     rdp.cblist.set_len(10);
     let mut h = head();
-    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), false, &mut m) }; // n_cbs 11
+    unsafe { call_rcu(&mut rdp, &mut *h, Some(cb_a), false, true, &mut m) }; // n_cbs 11
     assert_eq!(m.note_calls, 1);
     let mut m2 = Machine::new();
     let mut rdp2 = RcuData::zeroed();
@@ -167,7 +168,7 @@ fn kick_guard_is_strict_greater_than() {
     rdp2.cblist.init();
     rdp2.cblist.set_len(9); // +1 = 10 == boundary -> NO fire
     let mut h2 = head();
-    unsafe { call_rcu(&mut rdp2, &mut *h2, Some(cb_a), false, &mut m2) };
+    unsafe { call_rcu(&mut rdp2, &mut *h2, Some(cb_a), false, true, &mut m2) };
     assert_eq!(m2.note_calls, 0);
     assert_eq!(m2.state.gp_flags, 0);
 }
@@ -181,7 +182,7 @@ fn reference_qhimark_is_unreachable_for_a_boot_corpus() {
     let mut hs: Vec<_> = (0..256).map(|_| head()).collect();
     unsafe {
         for h in hs.iter_mut() {
-            call_rcu(&mut rdp, &mut **h, Some(cb_a), false, &mut m);
+            call_rcu(&mut rdp, &mut **h, Some(cb_a), false, true, &mut m);
         }
     }
     assert_eq!(rdp.cblist.n_cbs(), 256);

@@ -1,0 +1,41 @@
+=== M-B.28 (G-4b) invoke-machinery differential — 2026-12-25 ===
+--- sh tools/oracle/rcu/run.sh (final pristine run) ---
+== corpus: run Rust side ==
+.
+== corpus: repeat determinism check (oracle x8 + rust x8) ==
+.
+.
+.
+.
+.
+.
+.
+== corpus: diff ==
+DIFF-PASS[corpus]: 8724 dump lines identical (x8 repeats)
+== corpus-gp: run oracle ==
+== corpus-gp: run Rust side ==
+.
+== corpus-gp: repeat determinism check (oracle x8 + rust x8) ==
+.
+.
+.
+.
+.
+.
+.
+== corpus-gp: diff ==
+DIFF-PASS[corpus-gp]: 1067 dump lines identical (x8 repeats)
+
+--- mutation probes (Rust-side; each reverted byte-identical) ---
+/tmp/opencode/m28/probes.log:PROBE M1-stop-offbyone: DETECTED (DIFF-FAIL[corpus-gp] ) run_rc=1
+/tmp/opencode/m28/probes2.log:PROBE M2-stop-leg-dropped: DETECTED (DIFF-FAIL[corpus-gp] ) run_rc=1
+/tmp/opencode/m28/probes2.log:PROBE M3-reraise-dropped: DETECTED (DIFF-FAIL[corpus-gp] ) run_rc=1
+/tmp/opencode/m28/probes2.log:PROBE M4-qlen-reset-dropped: DETECTED (DIFF-FAIL[corpus-gp] ) run_rc=1
+/tmp/opencode/m28/probes2.log:PROBE M5-recovery-bound: DETECTED (DIFF-FAIL[corpus-gp] ) run_rc=1
+/tmp/opencode/m28/probes2.log:PROBE M6-watching-raise-dropped: DETECTED (DIFF-FAIL[corpus-gp] ) run_rc=1
+PROBE M7-invoke-order-reversed: DETECTED (DIFF-FAIL[corpus-gp]) (m7.sh run, 2026-12-25)
+
+--- unit/workspace ---
+rust/kernel/rcu: 35 tests (7 segcblist + 11 call_rcu + 15 gp, 4 new G-4b replays) pass
+rust workspace (cargo test --workspace): 1778 passed, 0 failed
+xarray: 41 tests pass (call_rcu watching-param caller updated)

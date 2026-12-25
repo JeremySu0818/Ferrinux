@@ -3,9 +3,9 @@
 //! replay (tools/oracle/rcu). Reads the generated concrete corpus
 //! (paths via FERRINUX_RCU_CORPUS / FERRINUX_RCU_DUMP), drives the
 //! rust/kernel/rcu mirror (SegCbList + the grace-period Machine)
-//! through the identical op sequence, and emits the identical O/K (+
-//! GP-scenario P) dump grammar. run.sh diffs the two dumps (×8
-//! repeats).
+//! through the identical op sequence, and emits the identical O/K/V
+//! (+ GP-scenario P, with the G-4b `sw blimit invk qlen` tail) dump
+//! grammar. run.sh diffs the two dumps (×8 repeats).
 //!
 //! The environment-model correspondences (the C harness's citations
 //! in oracle_main.c): this_cpu_ptr ≡ the SELECTED RcuData (the C's
@@ -21,7 +21,11 @@
 //! seam ≡ the corpus ops themselves (G = the frozen rcu_gp_init
 //! under the design §4 cpu0-kthread model, Q = rcu_qs +
 //! rcu_check_quiescent_state on the op's cpu, bare C = the frozen
-//! fqs-loop exit gate + rcu_gp_cleanup), the fail-loud seam counters
+//! fqs-loop exit gate + rcu_gp_cleanup, R = ONE RCU_SOFTIRQ dispatch
+//! (clearing the raise bit) + the frozen rcu_core on cpu 0 — the
+//! G-4b batch quantum, the raise bit, blimit recovery and the qlen
+//! reset, observed via the V invoke record and the P tail), the
+//! fail-loud seam counters
 //! asserted zero at the end (the C's exit-3 checks).
 
 use core::ptr;
@@ -37,8 +41,32 @@ fn fnid(f: Option<fn(*mut RcuHead)>) -> usize {
     f.map(|g| g as usize).unwrap_or(0)
 }
 
-fn cb_a(_h: *mut RcuHead) {}
-fn cb_b(_h: *mut RcuHead) {}
+/// The G-4b invoke trace (the C harness's `g_iv`/`g_iv_fn` globals —
+/// the `trace_rcu_invoke_callback` position): the callback fns log
+/// (head address, fnid) when INVOKED (rcu_do_batch zeroes `func`
+/// before calling, so the entry survives nowhere else); the V record
+/// drains the buffer once per op. Soundness: single-threaded oracle
+/// process (one #[test], serialized ops) — the global-mutable log is
+/// the harness model, not production state.
+struct InvokedTrace(core::cell::UnsafeCell<Vec<(*mut RcuHead, usize)>>);
+// SAFETY: the oracle test runs on one thread (the corpus driver is
+// a single serialized loop; no reentrancy across the log push — the
+// callback bodies only push).
+unsafe impl Sync for InvokedTrace {}
+static IV: InvokedTrace = InvokedTrace(core::cell::UnsafeCell::new(Vec::new()));
+
+fn log_invoke(h: *mut RcuHead, fnid: usize) {
+    // SAFETY: single-threaded (see InvokedTrace); no aliasing
+    // borrow of the Vec spans the push.
+    unsafe { (*IV.0.get()).push((h, fnid)) };
+}
+
+fn cb_a(h: *mut RcuHead) {
+    log_invoke(h, 0);
+}
+fn cb_b(h: *mut RcuHead) {
+    log_invoke(h, 1);
+}
 
 const POOL: usize = 512;
 
@@ -170,6 +198,10 @@ impl Runner {
             r.beenonline = true;
             r.cpu_no_qs_norm = true;
             r.iw_gp_seq = r.gp_seq.wrapping_sub(1);
+            r.blimit = DEFAULT_RCU_BLIMIT; /* tree.c:4327 (rcu_cpu_
+                                            * starting) — G-4b
+                                            * observable via the P
+                                            * blimit column */
             r.cblist.init();
         }
         self.ct = [1; NUM_CPUS];
@@ -252,6 +284,26 @@ impl Runner {
             }
         }
         self.out.push('\n');
+        // The G-4b invoke record (the trace_rcu_invoke_callback
+        // position): the callbacks INVOKED since the last op, in
+        // invocation order ("-" = none) — drained per op (the C's
+        // g_iv_n reset in dump_state).
+        self.out.push('V');
+        // SAFETY: single-threaded oracle process (InvokedTrace).
+        let iv = unsafe { &mut *IV.0.get() };
+        if iv.is_empty() {
+            self.out.push_str(" -");
+        } else {
+            for (p, f) in iv.drain(..) {
+                let id = pool
+                    .0
+                    .iter()
+                    .position(|b| ptr::eq(Box::as_ptr(b), p))
+                    .expect("invoked head outside the pool");
+                self.out.push_str(&format!(" {id}:{f}"));
+            }
+        }
+        self.out.push('\n');
     }
 
     /// The GP-machine state record (design rcu-grace-slice.md §6) —
@@ -289,10 +341,17 @@ impl Runner {
             ));
         }
         self.out.push_str(&format!(
-            " {} {} {}\n",
+            " {} {} {} {} {} {} {}\n",
             st.n_force_qs,
             self.gp.seams.poll_new,
             self.warn_count(),
+            // G-4b tail (cpu 0 — the acting/softirq cpu): the
+            // RCU_SOFTIRQ raise bit, the batch limit, the invoked
+            // total, the fqs-check backlog.
+            self.gp.si_pending as i32,
+            self.rdp[0].blimit,
+            self.rdp[0].n_cbs_invoked,
+            self.rdp[0].qlen_last_fqs_check,
         ));
     }
 
@@ -325,6 +384,7 @@ impl Runner {
                         pool.ptr(a as usize),
                         Some(f),
                         irqs,
+                        self.ct[0] & gp::CT_RCU_WATCHING != 0,
                         &mut self.gp,
                     );
                 }
@@ -336,6 +396,7 @@ impl Runner {
                         pool.ptr(a as usize),
                         None,
                         false,
+                        self.ct[0] & gp::CT_RCU_WATCHING != 0,
                         &mut self.gp,
                     );
                 }
@@ -411,6 +472,15 @@ impl Runner {
                 assert!(cpu < NUM_CPUS, "D cpu out of range");
                 self.ct[cpu] = b as i32;
             }
+            "R" => {
+                // ONE RCU_SOFTIRQ dispatch + service on cpu 0
+                // (G-4b): the dispatch consumes the raise bit, then
+                // the frozen rcu_core runs for the acting (cpu 0)
+                // rdp — the canonical copy (no activation switch,
+                // as G/F/C).
+                self.gp.si_pending = false;
+                self.gp.rcu_core(&mut self.rdp[0]);
+            }
             "Q" => {
                 let cpu = a as usize;
                 assert!(cpu < NUM_CPUS, "Q cpu out of range");
@@ -433,11 +503,15 @@ impl Runner {
     }
 
     /// The C harness's exit-3 fail-loud checks (run.sh inherits the
-    /// nonzero exit).
+    /// nonzero exit). G-4b: `invoke_core` retired (the raise bit is
+    /// OBSERVABLE now, not a seam); `dqs`/`kthread`/`show_stalls`
+    /// joined.
     fn assert_seams_quiet(&self) {
         let s = &self.gp.seams;
         assert_eq!(s.poll_new, 0, "start_poll_synchronize_rcu fired");
-        assert_eq!(s.invoke_core, 0, "invoke_rcu_core fired");
+        assert_eq!(s.kthread, 0, "invoke_rcu_core_kthread fired");
+        assert_eq!(s.dqs, 0, "the deferred-QS legs fired");
+        assert_eq!(s.show_stalls, 0, "show_rcu_gp_kthreads fired");
         assert_eq!(s.dump_blkd, 0, "dump_blkd_tasks fired");
         assert_eq!(s.resched, 0, "resched_cpu fired");
         assert_eq!(s.irq_work, 0, "irq_work_queue_on fired");
@@ -479,17 +553,39 @@ fn scenario_corpus_differential_dump() {
         if line.starts_with('#') {
             runner.out.push_str(line);
             runner.out.push('\n');
-            if line.starts_with("# scenario-gp") {
-                runner.gp_scenario = true;
-                runner.reset_boot();
-            } else if line.starts_with("# scenario") {
-                runner.gp_scenario = false;
-                runner.reset_legacy();
+            // G-4b grammar hardening (mirror of the C main's
+            // `sscanf("%127s %c") == 1` probe in oracle_main.c): a
+            // marker is EXACTLY "# scenario NAME" /
+            // "# scenario-gp NAME" — a single token after the
+            // keyword. A wrapped comment merely STARTING
+            // "# scenario" echoes only: the old loose prefix test
+            // silently legacy-reset the quantum scenario (a
+            // wrapped word ("scenario),") blew away its GP boot,
+            // blimit and every record baseline).
+            let mut marker_gp: Option<bool> = None;
+            for (kw, gp) in [("# scenario-gp ", true), ("# scenario ", false)] {
+                if let Some(rest) = line.strip_prefix(kw) {
+                    if rest.split_whitespace().count() == 1 {
+                        marker_gp = Some(gp);
+                    }
+                    break;
+                }
             }
-            runner.machine_touched = false;
-            pool.reset();
-            runner.warn_total = 0;
-            runner.op_i = 0;
+            if let Some(gp) = marker_gp {
+                runner.gp_scenario = gp;
+                if gp {
+                    runner.reset_boot();
+                } else {
+                    runner.reset_legacy();
+                }
+                runner.machine_touched = false;
+                pool.reset();
+                // G-4b: the invoke-trace buffer resets per scenario
+                // (the C's g_iv_n in zero_machines).
+                unsafe { (*IV.0.get()).clear() };
+                runner.warn_total = 0;
+                runner.op_i = 0;
+            }
             continue;
         }
         let mut it = line.split_whitespace();
