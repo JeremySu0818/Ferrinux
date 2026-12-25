@@ -67,8 +67,11 @@ KERN_SCBL_H = "kernel/rcu/rcu_segcblist.h"
 KERN_SCBL_C = "kernel/rcu/rcu_segcblist.c"
 TREE_C = "kernel/rcu/tree.c"
 TREEP_H = "kernel/rcu/tree_plugin.h"
+TREE_STALL_H = "kernel/rcu/tree_stall.h"
+TREE_NOCB_H = "kernel/rcu/tree_nocb.h"
 
-# The reference-config pins (design rcu-callback-slice.md §1).
+# The reference-config pins (design rcu-callback-slice.md §1; the GP
+# rows added for rcu-grace-slice.md §1).
 CONFIG_PINS = {
     "CONFIG_TREE_RCU": 1,
     "CONFIG_TINY_RCU": 0,
@@ -78,6 +81,12 @@ CONFIG_PINS = {
     "CONFIG_DEBUG_OBJECTS": 0,
     "CONFIG_RCU_TRACE": 1,
     "CONFIG_NR_CPUS": 64,
+    "CONFIG_PREEMPT_RCU": 1,
+    "CONFIG_PREEMPT": 0,  # -> RCU_BOOST unset (the #else boost stubs)
+    "CONFIG_RCU_BOOST": 0,
+    "CONFIG_RCU_STALL_COMMON": 1,  # the stall recorders are REAL
+    "CONFIG_NO_HZ_FULL": 0,
+    "CONFIG_HOTPLUG_CPU": 1,
 }
 
 # (label, mode, anchor, occurrence, source, end_anchor, must_contain)
@@ -162,6 +171,143 @@ FRAGMENTS = [
     ("call_rcu_common", "backfunc",
      "__call_rcu_common(struct rcu_head *head, rcu_callback_t func, bool lazy_in)",
      0, TREE_C, None, "rcu_segcblist_is_enabled"),
+    # =================================================================
+    # M-B.26 grace slice (design rcu-grace-slice.md §3) — the GP
+    # state machine, verbatim. rcu.h sequence arithmetic:
+    ("seq_start", "func",
+     "static inline void rcu_seq_start(unsigned long *sp)", 0,
+     RCU_H, None, None),
+    ("seq_endval", "func",
+     "static inline unsigned long rcu_seq_endval(unsigned long *sp)", 0,
+     RCU_H, None, None),
+    ("seq_end", "func",
+     "static inline void rcu_seq_end(unsigned long *sp)", 0,
+     RCU_H, None, None),
+    ("seq_snap", "func",
+     "static inline unsigned long rcu_seq_snap(unsigned long *sp)", 0,
+     RCU_H, None, None),
+    ("seq_started", "func",
+     "static inline bool rcu_seq_started(unsigned long *sp, unsigned long s)",
+     0, RCU_H, None, None),
+    ("seq_completed_gp", "func",
+     "static inline bool rcu_seq_completed_gp(unsigned long old, unsigned long new)",
+     0, RCU_H, None, None),
+    ("seq_new_gp", "func",
+     "static inline bool rcu_seq_new_gp(unsigned long old, unsigned long new)",
+     0, RCU_H, None, None),
+    # --- tree.c GP machinery (occurrence 1 where a forward
+    #     declaration pre-exists; report_rdp's signature line 2):
+    ("rcu_gpnum_ovf", "func",
+     "static void rcu_gpnum_ovf(struct rcu_node *rnp, struct rcu_data *rdp)",
+     0, TREE_C, None, None),
+    ("accel_cbs", "func",
+     "static bool rcu_accelerate_cbs(struct rcu_node *rnp, struct rcu_data *rdp)",
+     0, TREE_C, None, None),
+    ("accel_cbs_unlocked", "func",
+     "static void rcu_accelerate_cbs_unlocked(struct rcu_node *rnp,",
+     0, TREE_C, None, None),
+    ("start_this_gp", "func",
+     "static bool rcu_start_this_gp(struct rcu_node *rnp_start, struct rcu_data *rdp,",
+     0, TREE_C, None, None),
+    ("future_gp_cleanup", "func",
+     "static bool rcu_future_gp_cleanup(struct rcu_node *rnp)", 0,
+     TREE_C, None, None),
+    ("kthread_wake", "func",
+     "static void rcu_gp_kthread_wake(void)", 0, TREE_C, None, None),
+    ("advance_cbs", "func",
+     "static bool rcu_advance_cbs(struct rcu_node *rnp, struct rcu_data *rdp)",
+     0, TREE_C, None, None),
+    ("note_gp_changes", "func",
+     "static void note_gp_changes(struct rcu_data *rdp)", 0,
+     TREE_C, None, "__note_gp_changes"),
+    ("strict_gp_check_qs", "func",
+     "static void rcu_strict_gp_check_qs(void)", 0, TREE_C, None, None),
+    ("note_gp_core", "func",
+     "static bool __note_gp_changes(struct rcu_node *rnp, struct rcu_data *rdp)",
+     0, TREE_C, None, None),
+    ("gp_slow", "func", "static void rcu_gp_slow(int delay)", 0,
+     TREE_C, None, None),
+    ("get_state_full", "func",
+     "void get_state_synchronize_rcu_full(struct rcu_gp_seq *gsp)", 0,
+     TREE_C, None, None),
+    ("sr_is_wait_head", "func",
+     "static bool rcu_sr_is_wait_head(struct llist_node *node)", 0,
+     TREE_C, None, None),
+    ("sr_get_wait_head", "func",
+     "static struct llist_node *rcu_sr_get_wait_head(void)", 0,
+     TREE_C, None, None),
+    ("sr_normal_gp_init", "func",
+     "static bool rcu_sr_normal_gp_init(void)", 0, TREE_C, None, None),
+    ("sr_normal_gp_cleanup", "func",
+     "static void rcu_sr_normal_gp_cleanup(void)", 0, TREE_C, None, None),
+    ("poll_seq_start", "func",
+     "static void rcu_poll_gp_seq_start(unsigned long *snap)", 0,
+     TREE_C, None, None),
+    ("poll_seq_end", "func",
+     "static void rcu_poll_gp_seq_end(unsigned long *snap)", 0,
+     TREE_C, None, None),
+    ("init_new_rnp", "func",
+     "static void rcu_init_new_rnp(struct rcu_node *rnp_leaf)", 1,
+     TREE_C, None, None),
+    ("cleanup_dead_rnp", "func",
+     "static void rcu_cleanup_dead_rnp(struct rcu_node *rnp_leaf)", 1,
+     TREE_C, None, None),
+    ("gp_init", "func",
+     "static noinline_for_stack bool rcu_gp_init(void)", 0,
+     TREE_C, None, "rcu_seq_start"),
+    ("fqs_check_wake", "func",
+     "static bool rcu_gp_fqs_check_wake(int *gfp)", 0, TREE_C, None,
+     None),
+    ("gp_cleanup", "func", "static noinline void rcu_gp_cleanup(void)",
+     0, TREE_C, None, "rcu_seq_end"),
+    ("report_rsp", "func",
+     "static void rcu_report_qs_rsp(unsigned long flags)", 0,
+     TREE_C, None, None),
+    ("report_rnp", "func",
+     "static void rcu_report_qs_rnp(unsigned long mask, struct rcu_node *rnp,",
+     1, TREE_C, None, None),
+    ("report_rdp", "backfunc",
+     "rcu_report_qs_rdp(struct rcu_data *rdp)", 1, TREE_C, None, None),
+    ("check_quiescent", "backfunc",
+     "rcu_check_quiescent_state(struct rcu_data *rdp)", 0, TREE_C,
+     None, None),
+    # --- tree_stall.h (CONFIG_RCU_STALL_COMMON=y — real bookkeeping).
+    ("stall_check_time", "func",
+     "static void record_gp_stall_check_time(void)", 0, TREE_STALL_H,
+     None, None),
+    ("zero_stall_ticks", "func",
+     "static void zero_cpu_stall_ticks(struct rcu_data *rdp)", 0,
+     TREE_STALL_H, None, None),
+    # --- tree_plugin.h: the PREEMPT_RCU=y occurrences (the file's
+    #     FIRST block; the CONFIG_PREEMPT_RCU #else stubs are the
+    #     occ-1/2 tails) and the !RCU_BOOST #else stub (occ 1).
+    ("rcu_qs", "func", "static void rcu_qs(void)", 0, TREEP_H, None,
+     "cpu_no_qs.b.norm"),
+    ("blocked_readers_cgp", "func",
+     "static int rcu_preempt_blocked_readers_cgp(struct rcu_node *rnp)",
+     0, TREEP_H, None, None),
+    ("preempt_has_tasks", "func",
+     "static bool rcu_preempt_has_tasks(struct rcu_node *rnp)", 0,
+     TREEP_H, None, None),
+    ("preempt_check_blocked", "func",
+     "static void rcu_preempt_check_blocked_tasks(struct rcu_node *rnp)",
+     0, TREEP_H, None, None),
+    ("preempt_boost_start_gp", "func",
+     "static void rcu_preempt_boost_start_gp(struct rcu_node *rnp)", 1,
+     TREEP_H, None, None),
+    # --- tree_nocb.h !CONFIG_RCU_NOCB_CPU #else stubs (occ 1).
+    ("nocb_gp_cleanup_off", "func",
+     "static void rcu_nocb_gp_cleanup(struct swait_queue_head *sq)", 1,
+     TREE_NOCB_H, None, None),
+    ("nocb_gp_get_off", "func",
+     "static struct swait_queue_head *rcu_nocb_gp_get(struct rcu_node *rnp)",
+     1, TREE_NOCB_H, None, None),
+    ("disable_urgency_upon_qs", "func",
+     "static void rcu_disable_urgency_upon_qs(struct rcu_data *rdp)", 0,
+     TREE_C, None, None),
+    ("gp_slow_suppressed", "func",
+     "static bool rcu_gp_slow_is_suppressed(void)", 0, TREE_C, None,
+     None),
 ]
 
 
@@ -374,6 +520,21 @@ def main():
               encoding="utf-8") as f:
         f.write("\n".join(corpus) + "\n")
 
+    # M-B.26 grace slice: the GP scenarios (concrete scripts over the
+    # machine — the G/Q/C ops ARE the scripted schedule; both sides
+    # replay identical op lists, so no fuzz expander is needed to be
+    # byte-exact; the runtime return values they branch on — e.g.
+    # rcu_gp_init()'s bool — are deterministic functions of the
+    # scripted state, verified by the byte-diff itself).
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "scenarios-gp.txt"),
+              encoding="utf-8") as f:
+        corpus_gp = [l for l in f.read().splitlines() if l.strip()]
+
+    with open(os.path.join(args.out, "corpus-gp.txt"), "w",
+              encoding="utf-8") as f:
+        f.write("\n".join(corpus_gp) + "\n")
+
     prov = {
         "generated_utc": datetime.now(timezone.utc).isoformat(),
         "ref_tree": args.ref,
@@ -386,6 +547,10 @@ def main():
         "corpus_scenarios": sum(1 for l in corpus
                                 if l.startswith("# scenario")),
         "corpus_ops": sum(1 for l in corpus if not l.startswith("#")),
+        "corpus_gp_scenarios": sum(1 for l in corpus_gp
+                                   if l.startswith("# scenario")),
+        "corpus_gp_ops": sum(1 for l in corpus_gp
+                             if not l.startswith("#")),
     }
     with open(os.path.join(args.out, "provenance.json"), "w",
               encoding="utf-8") as f:

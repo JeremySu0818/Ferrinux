@@ -57,7 +57,10 @@ fn layout_pins() {
     assert_eq!(RCU_CBLIST_NSEGS, 4);
     assert_eq!((SEGCBLIST_ENABLED, SEGCBLIST_OFFLOADED), (1, 2));
     assert_eq!((RCU_GET_STATE_COMPLETED, RCU_GET_STATE_NOT_TRACKED), (1, 2));
-    assert_eq!((RCU_SEQ_CTR_SHIFT, RCU_SEQ_STATE_MASK, RCU_SEQ_GP), (2, 3, 4));
+    assert_eq!(
+        (RCU_SEQ_CTR_SHIFT, RCU_SEQ_STATE_MASK, RCU_SEQ_GP),
+        (2, 3, 4)
+    );
 }
 
 // ---- the chain/segment inspection helpers ----
@@ -170,11 +173,7 @@ fn init_enables_and_aliases() {
     assert!(s.is_empty());
     for i in 0..RCU_CBLIST_NSEGS {
         assert_eq!(s.get_seglen(i), 0);
-        assert_eq!(
-            s.tails[i],
-            &raw mut s.head,
-            "tail {i} aliases head"
-        );
+        assert_eq!(s.tails[i], &raw mut s.head, "tail {i} aliases head");
     }
     assert!(!s.ready_cbs());
     assert!(!s.pend_cbs());
@@ -551,7 +550,7 @@ fn rcu_seq_arithmetic() {
     assert!(!rcu_seq_done_exact(96, 100)); // behind (outside guard)
     assert!(!rcu_seq_done_exact(92, 100)); // one full gp behind
     assert!(rcu_seq_done_exact(91, 100)); // past the 2-gp guard band
-    // wrap: snapshot near MAX, current just past the wrap -> done.
+                                          // wrap: snapshot near MAX, current just past the wrap -> done.
     assert!(rcu_seq_done_exact(8, u64::MAX - 3));
 }
 

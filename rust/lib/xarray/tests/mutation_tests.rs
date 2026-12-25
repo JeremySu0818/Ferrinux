@@ -50,7 +50,9 @@ unsafe fn offset_field(node: u64) -> u8 {
     (*(node as *const XaNode)).offset
 }
 unsafe fn parent_of(node: u64) -> u64 {
-    (*(node as *const XaNode)).parent.load(core::sync::atomic::Ordering::Relaxed)
+    (*(node as *const XaNode))
+        .parent
+        .load(core::sync::atomic::Ordering::Relaxed)
 }
 unsafe fn slot(node: u64, off: usize) -> u64 {
     xa_entry_at(node, off as u64)
@@ -219,9 +221,9 @@ fn store_value_head_then_high_index_expands_chain() {
     unsafe {
         assert_eq!(shift_of(root), 12);
         assert_eq!(count_of(root), 2); // expand's count=1 + the xas_alloc attach of id3
-        // update_node (xarray.c:755-764) touches ONLY the stored
-        // node — ancestor nr_values never receives the delta (the
-        // value-side nr_values=1 lives on the leaf id0 from expand).
+                                       // update_node (xarray.c:755-764) touches ONLY the stored
+                                       // node — ancestor nr_values never receives the delta (the
+                                       // value-side nr_values=1 lives on the leaf id0 from expand).
         assert_eq!(nr_values_of(root), 0);
         assert_eq!(count_of(n(1)), 1); // expand's count=1
         assert_eq!(count_of(n(0)), 1);
@@ -329,8 +331,8 @@ fn order18_store_frees_subtree_postorder() {
         xas.store(xa_mk_value(40))
     };
     assert_eq!(r, xa_mk_node(n(2))); // the old subtree root
-    // free_nodes(id2): walk id2.slot0 = id0(node6) → descend id0:
-    // slot1 = id1(leaf): free id1 first, then id0, then id2.
+                                     // free_nodes(id2): walk id2.slot0 = id0(node6) → descend id0:
+                                     // slot1 = id1(leaf): free id1 first, then id0, then id2.
     assert_eq!(cb_chain_ids(), vec![1, 0, 2]);
     assert_eq!(node_cache().n_free, 0); // RCU-pending only
     let mut seq = 0u64;
@@ -498,9 +500,9 @@ fn nomem_injection_retry_recovers() {
     node_cache().fail_next = 1; // the create-loop's first alloc fails
     let old = unsafe { xa_store(&xa, 64, xa_mk_value(9), GFP_KERNEL) };
     assert_eq!(old, 0); // the retry SUCCEEDED
-    // Ops: alloc#1 (root) fails → xas ENOMEM → __xas_nomem allocs
-    // the refill (success) → retry: the refill becomes the root, a
-    // second alloc takes the leaf.
+                        // Ops: alloc#1 (root) fails → xas ENOMEM → __xas_nomem allocs
+                        // the refill (success) → retry: the refill becomes the root, a
+                        // second alloc takes the leaf.
     assert_eq!(node_cache().n_fail, 1);
     assert_eq!(node_cache().n_alloc, 2);
     assert_eq!(unsafe { xa_load(&xa, 64) }, xa_mk_value(9));
@@ -645,7 +647,11 @@ fn mutation_invariant_fuzz() {
             } else if k < 2 * indices.len() {
                 let i = indices[k - indices.len()];
                 let old = unsafe { xa_erase(&xa, i) };
-                assert_eq!(old, map[k - indices.len()].unwrap_or(0), "erase shadow @ {k}");
+                assert_eq!(
+                    old,
+                    map[k - indices.len()].unwrap_or(0),
+                    "erase shadow @ {k}"
+                );
                 map[k - indices.len()] = None;
             } else if k == 2 * indices.len() {
                 gp(&mut gp_seq);
@@ -768,22 +774,30 @@ fn cmpxchg_matrix() {
     unsafe {
         assert_eq!(xa_store(&xa, 3, xa_mk_value(8), GFP_KERNEL), 0);
         // Match: returns the OLD, stores the new.
-        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(8), xa_mk_value(9), GFP_KERNEL),
-                   xa_mk_value(8));
+        assert_eq!(
+            xa_cmpxchg(&xa, 3, xa_mk_value(8), xa_mk_value(9), GFP_KERNEL),
+            xa_mk_value(8)
+        );
         assert_eq!(xa_load(&xa, 3), xa_mk_value(9));
         // Mismatch: returns the CURRENT, no store.
-        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(8), xa_mk_value(7), GFP_KERNEL),
-                   xa_mk_value(9));
+        assert_eq!(
+            xa_cmpxchg(&xa, 3, xa_mk_value(8), xa_mk_value(7), GFP_KERNEL),
+            xa_mk_value(9)
+        );
         assert_eq!(xa_load(&xa, 3), xa_mk_value(9));
         // No-op swap (old == new == curr): the store re-runs
         // (identity), returns old.
-        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(9), xa_mk_value(9), GFP_KERNEL),
-                   xa_mk_value(9));
+        assert_eq!(
+            xa_cmpxchg(&xa, 3, xa_mk_value(9), xa_mk_value(9), GFP_KERNEL),
+            xa_mk_value(9)
+        );
         // cmpxchg-to-NULL ERASES (no ZERO_ENTRY substitution unlike
         // __xa_store's track-free leg): the node frees, the head
         // shrinks to NULL.
-        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(9), 0, GFP_KERNEL),
-                   xa_mk_value(9));
+        assert_eq!(
+            xa_cmpxchg(&xa, 3, xa_mk_value(9), 0, GFP_KERNEL),
+            xa_mk_value(9)
+        );
         assert_eq!(xa_load(&xa, 3), 0);
         assert!(xa.xa_head.load(core::sync::atomic::Ordering::Relaxed) == 0);
     }

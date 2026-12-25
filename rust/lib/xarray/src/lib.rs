@@ -153,9 +153,7 @@ pub const fn xa_to_sibling(entry: u64) -> u64 {
 /// && xa_is_internal(entry) && entry < xa_mk_sibling(XA_CHUNK_SIZE - 1)`.
 #[inline]
 pub const fn xa_is_sibling(entry: u64) -> bool {
-    XARRAY_MULTI
-        && xa_is_internal(entry)
-        && entry < xa_mk_sibling(XA_CHUNK_SIZE - 1)
+    XARRAY_MULTI && xa_is_internal(entry) && entry < xa_mk_sibling(XA_CHUNK_SIZE - 1)
 }
 
 /// `xa_tag_pointer` (xarray.h:101-104): `p | tag`.
@@ -839,7 +837,7 @@ pub unsafe fn xa_load(xa: &XArray, index: u64) -> u64 {
 // ---------------------------------------------------------------------------
 
 use core::cell::UnsafeCell;
-use rcu::{call_rcu, RcuData, RcuHead};
+use rcu::{call_rcu, gp::Machine, RcuData, RcuHead};
 
 /// `__GFP_BITS_SHIFT` (gfp_types.h:293): `___GFP_LAST_BIT` = 24 at
 /// this reference config (LOCKDEP=n drops ___GFP_NOLOCKDEP_BIT,
@@ -1023,10 +1021,7 @@ fn bits_find_next(w: u64, nbits: usize, start: usize) -> usize {
 /// `node` must be a valid live node pointer; offset < 64.
 #[inline]
 pub unsafe fn node_get_mark(node: u64, offset: usize, mark: XaMark) -> bool {
-    bits_test(
-        (*(node as *const XaNode)).tags[mark as usize][0],
-        offset,
-    )
+    bits_test((*(node as *const XaNode)).tags[mark as usize][0], offset)
 }
 
 /// `node_set_mark` (xarray.c:91-96): `__test_and_set_bit`; returns
@@ -1237,6 +1232,16 @@ unsafe impl Sync for RcuCell {}
 /// crate's RcuData).
 static XA_RCU_DATA: RcuCell = RcuCell(UnsafeCell::new(RcuData::zeroed()));
 
+struct GpCell(UnsafeCell<Machine>);
+/// SAFETY: as RcuCell (the C harness's global rcu_state model).
+unsafe impl Sync for GpCell {}
+
+/// The `rcu_state` grace-period machine global (the kernel/rcu/tree.c
+/// singleton the call_rcu GP-kick seam consults; M-B.26 gave
+/// `call_rcu` its `&mut Machine` parameter and the harnesses pass
+/// their global — this is this environment's).
+static XA_GP_STATE: GpCell = GpCell(UnsafeCell::new(Machine::new()));
+
 /// The node-cache global (the radix_tree_node_cachep model).
 ///
 /// # Safety
@@ -1255,6 +1260,15 @@ pub fn rcu_data_this_cpu() -> &'static mut RcuData {
     unsafe { &mut *XA_RCU_DATA.0.get() }
 }
 
+/// The grace-period machine global (the `rcu_state` model).
+///
+/// # Safety
+///
+/// Single-threaded access discipline (see RcuCell).
+pub fn gp_state() -> &'static mut Machine {
+    unsafe { &mut *XA_GP_STATE.0.get() }
+}
+
 /// The environment reset for a fresh scenario: rebuild the node
 /// cache with `cap` objects and zero the per-cpu rcu_data (the C
 /// harness's per-scenario g_node_cache/g_rcu_data re-init), then the
@@ -1265,6 +1279,10 @@ pub fn xa_env_reset(cap: usize) {
     node_cache().rebuild(cap);
     *rcu_data_this_cpu() = RcuData::zeroed();
     rcu_data_this_cpu().cblist.init();
+    // The C harness's per-scenario rcu_state re-init (the GP machine
+    // is plain state — no self-referential links — so replacing it is
+    // sound, unlike the cblist above).
+    *gp_state() = Machine::new();
 }
 
 /// `radix_tree_node_rcu_free` (radix-tree.c:290-305): the container_of
@@ -1277,9 +1295,7 @@ pub fn xa_env_reset(cap: usize) {
 /// cache-allocated node whose entries are all dead — is maintained by
 /// every xa_node_free/xas_destroy call site.)
 pub fn radix_tree_node_rcu_free(head: *mut RcuHead) {
-    let node = unsafe {
-        (head as *mut u8).sub(XA_NODE_RCU_HEAD_OFFSET) as u64
-    };
+    let node = unsafe { (head as *mut u8).sub(XA_NODE_RCU_HEAD_OFFSET) as u64 };
     let np = node as *mut XaNode;
     unsafe {
         for s in &mut (*np).slots {
@@ -1304,9 +1320,10 @@ pub fn radix_tree_node_rcu_free(head: *mut RcuHead) {
 /// the tree (the baseline call-site contract — xas_shrink/
 /// xas_delete_node/xas_free_nodes).
 pub unsafe fn xa_node_free(node: u64) {
-    (*(node as *mut XaNode)).array.store(XA_RCU_FREE, Ordering::Relaxed);
-    let head =
-        (node as *mut u8).add(XA_NODE_RCU_HEAD_OFFSET) as *mut RcuHead;
+    (*(node as *mut XaNode))
+        .array
+        .store(XA_RCU_FREE, Ordering::Relaxed);
+    let head = (node as *mut u8).add(XA_NODE_RCU_HEAD_OFFSET) as *mut RcuHead;
     // XA_NODE_BUG_ON(!list_empty(&node->private_list)) — the model's
     // list_empty is the zero encoding, always true (a never-linked
     // list) — the check cannot fire (the same in the C harness).
@@ -1315,6 +1332,7 @@ pub unsafe fn xa_node_free(node: u64) {
         head,
         Some(radix_tree_node_rcu_free),
         false,
+        gp_state(),
     );
 }
 
@@ -1422,10 +1440,7 @@ impl<'a> XaState<'a> {
             // fidelity; the gfp value is behaviourally inert at this
             // call site — the cache model does not read it).
             let _gfp = GFP_NOWAIT
-                | if self.xa.xa_flags.load(Ordering::Relaxed)
-                    & XA_FLAGS_ACCOUNT
-                    != 0
-                {
+                | if self.xa.xa_flags.load(Ordering::Relaxed) & XA_FLAGS_ACCOUNT != 0 {
                     __GFP_ACCOUNT
                 } else {
                     0
@@ -1480,8 +1495,7 @@ impl<'a> XaState<'a> {
         // The gfp adjustment (xarray.c:307-308) — the flag feeds the
         // slab alloc only (the cache model does not read it).
         let _gfp = gfp
-            | if self.xa.xa_flags.load(Ordering::Relaxed) & XA_FLAGS_ACCOUNT != 0
-            {
+            | if self.xa.xa_flags.load(Ordering::Relaxed) & XA_FLAGS_ACCOUNT != 0 {
                 __GFP_ACCOUNT
             } else {
                 0
@@ -1508,8 +1522,7 @@ impl<'a> XaState<'a> {
             return false;
         }
         let gfp = gfp
-            | if self.xa.xa_flags.load(Ordering::Relaxed) & XA_FLAGS_ACCOUNT != 0
-            {
+            | if self.xa.xa_flags.load(Ordering::Relaxed) & XA_FLAGS_ACCOUNT != 0 {
                 __GFP_ACCOUNT
             } else {
                 0
@@ -1540,9 +1553,7 @@ impl<'a> XaState<'a> {
         let mut node = self.xa_alloc;
         while node != 0 {
             let next = (*(node as *const XaNode)).parent.load(Ordering::Relaxed);
-            radix_tree_node_rcu_free(
-                (node as *mut u8).add(XA_NODE_RCU_HEAD_OFFSET) as *mut RcuHead,
-            );
+            radix_tree_node_rcu_free((node as *mut u8).add(XA_NODE_RCU_HEAD_OFFSET) as *mut RcuHead);
             self.xa_alloc = next;
             node = next;
         }
@@ -1561,7 +1572,6 @@ impl<'a> XaState<'a> {
         let shift = (*(xa_to_node(entry) as *const XaNode)).shift as u32;
         (XA_CHUNK_SIZE << shift) - 1
     }
-
 
     /// `xas_expand` (xarray.c:567-632): grow the head of the tree
     /// until it can contain `xas_max`; returns the new head shift, or
@@ -1678,8 +1688,7 @@ impl<'a> XaState<'a> {
         } else if node != 0 {
             let offset = self.xa_offset as usize;
             shift = (*(node as *const XaNode)).shift as u32;
-            entry = (*(node as *const XaNode)).slots[offset]
-                .load(Ordering::Relaxed);
+            entry = (*(node as *const XaNode)).slots[offset].load(Ordering::Relaxed);
             slot = &raw mut (*(node as *mut XaNode)).slots[offset];
         } else {
             shift = 0;
@@ -1704,8 +1713,7 @@ impl<'a> XaState<'a> {
                 break;
             }
             entry = self.descend(node);
-            slot = &raw mut (*(node as *mut XaNode))
-                .slots[self.xa_offset as usize];
+            slot = &raw mut (*(node as *mut XaNode)).slots[self.xa_offset as usize];
         }
 
         entry
@@ -1724,9 +1732,7 @@ impl<'a> XaState<'a> {
         let sibs = self.xa_sibs;
 
         self.xa_index |= ((sibs as u64 + 1) << shift) - 1;
-        if self.is_node()
-            && (*(self.xa_node as *const XaNode)).shift == self.xa_shift
-        {
+        if self.is_node() && (*(self.xa_node as *const XaNode)).shift == self.xa_shift {
             self.xa_offset |= sibs;
         }
         self.xa_shift = 0;
@@ -1806,8 +1812,7 @@ impl<'a> XaState<'a> {
             if (*(node as *const XaNode)).count != 1 {
                 break;
             }
-            let mut entry = (*(node as *const XaNode)).slots[0]
-                .load(Ordering::Relaxed);
+            let mut entry = (*(node as *const XaNode)).slots[0].load(Ordering::Relaxed);
             if entry == 0 {
                 break;
             }
@@ -1828,8 +1833,7 @@ impl<'a> XaState<'a> {
             (*(node as *mut XaNode)).count = 0;
             (*(node as *mut XaNode)).nr_values = 0;
             if !xa_is_node(entry) {
-                (*(node as *mut XaNode)).slots[0]
-                    .store(XA_RETRY_ENTRY, Ordering::Relaxed);
+                (*(node as *mut XaNode)).slots[0].store(XA_RETRY_ENTRY, Ordering::Relaxed);
             }
             self.update(node);
             xa_node_free(node);
@@ -1857,8 +1861,7 @@ impl<'a> XaState<'a> {
                 break;
             }
 
-            let parent = (*(node as *const XaNode)).parent
-                .load(Ordering::Relaxed); // xa_parent_locked
+            let parent = (*(node as *const XaNode)).parent.load(Ordering::Relaxed); // xa_parent_locked
             self.xa_node = parent;
             self.xa_offset = (*(node as *const XaNode)).offset;
             xa_node_free(node);
@@ -1869,10 +1872,8 @@ impl<'a> XaState<'a> {
                 return;
             }
 
-            (*(parent as *mut XaNode)).slots[self.xa_offset as usize]
-                .store(0, Ordering::Relaxed); // parent->slots[...] = NULL
-            (*(parent as *mut XaNode)).count =
-                ((*(parent as *mut XaNode)).count).wrapping_sub(1);
+            (*(parent as *mut XaNode)).slots[self.xa_offset as usize].store(0, Ordering::Relaxed); // parent->slots[...] = NULL
+            (*(parent as *mut XaNode)).count = ((*(parent as *mut XaNode)).count).wrapping_sub(1);
             // XA_NODE_BUG_ON(parent->count > XA_CHUNK_SIZE) — no-op.
             node = parent;
             self.update(node);
@@ -1896,8 +1897,7 @@ impl<'a> XaState<'a> {
         let mut node = top;
 
         loop {
-            let entry = (*(node as *const XaNode)).slots[offset]
-                .load(Ordering::Relaxed); // xa_entry_locked
+            let entry = (*(node as *const XaNode)).slots[offset].load(Ordering::Relaxed); // xa_entry_locked
 
             if (*(node as *const XaNode)).shift != 0 && xa_is_node(entry) {
                 node = xa_to_node(entry);
@@ -1906,13 +1906,11 @@ impl<'a> XaState<'a> {
             }
             if entry != 0 {
                 // RCU_INIT_POINTER(node->slots[offset], XA_RETRY_ENTRY)
-                (*(node as *mut XaNode)).slots[offset]
-                    .store(XA_RETRY_ENTRY, Ordering::Relaxed);
+                (*(node as *mut XaNode)).slots[offset].store(XA_RETRY_ENTRY, Ordering::Relaxed);
             }
             offset += 1;
             while offset == XA_CHUNK_SIZE as usize {
-                let parent = (*(node as *const XaNode)).parent
-                    .load(Ordering::Relaxed); // xa_parent_locked
+                let parent = (*(node as *const XaNode)).parent.load(Ordering::Relaxed); // xa_parent_locked
                 offset = (*(node as *const XaNode)).offset as usize + 1;
                 (*(node as *mut XaNode)).count = 0;
                 (*(node as *mut XaNode)).nr_values = 0;
@@ -2002,10 +2000,7 @@ impl<'a> XaState<'a> {
             // rcu_assign_pointer(*slot, entry) — the release store
             // (the mark clearing above appears before it).
             rcu_assign_pointer(head_slot_ref(slot), entry);
-            if xa_is_node(next)
-                && (node == 0
-                    || (*(node as *const XaNode)).shift != 0)
-            {
+            if xa_is_node(next) && (node == 0 || (*(node as *const XaNode)).shift != 0) {
                 self.free_nodes(xa_to_node(next));
             }
             if node == 0 {
@@ -2027,8 +2022,7 @@ impl<'a> XaState<'a> {
                 }
             }
             offset += 1;
-            next = (*(node as *const XaNode)).slots[offset]
-                .load(Ordering::Relaxed); // xa_entry_locked(node, ++offset)
+            next = (*(node as *const XaNode)).slots[offset].load(Ordering::Relaxed); // xa_entry_locked(node, ++offset)
             if !xa_is_sibling(next) {
                 if entry == 0 && offset > max {
                     break;
@@ -2076,8 +2070,7 @@ impl<'a> XaState<'a> {
                 return;
             }
             offset = (*(node as *const XaNode)).offset as usize;
-            node = (*(node as *const XaNode)).parent
-                .load(Ordering::Relaxed); // xa_parent_locked
+            node = (*(node as *const XaNode)).parent.load(Ordering::Relaxed); // xa_parent_locked
         }
 
         if !self.xa.xa_marked(mark) {
@@ -2107,8 +2100,7 @@ impl<'a> XaState<'a> {
                 return;
             }
             offset = (*(node as *const XaNode)).offset as usize;
-            node = (*(node as *const XaNode)).parent
-                .load(Ordering::Relaxed); // xa_parent_locked
+            node = (*(node as *const XaNode)).parent.load(Ordering::Relaxed); // xa_parent_locked
         }
 
         if self.xa.xa_marked(mark) {
@@ -2204,12 +2196,7 @@ pub unsafe fn xa_erase(xa: &XArray, index: u64) -> u64 {
 /// # Safety
 ///
 /// The section's node-validity invariants (through the store).
-pub unsafe fn __xa_store(
-    xa: &XArray,
-    index: u64,
-    entry: u64,
-    gfp: u32,
-) -> u64 {
+pub unsafe fn __xa_store(xa: &XArray, index: u64, entry: u64, gfp: u32) -> u64 {
     let mut xas = XaState::new(xa, index);
     let mut entry = entry;
     let mut curr;
@@ -2240,12 +2227,7 @@ pub unsafe fn __xa_store(
 /// # Safety
 ///
 /// As `__xa_store`.
-pub unsafe fn xa_store(
-    xa: &XArray,
-    index: u64,
-    entry: u64,
-    gfp: u32,
-) -> u64 {
+pub unsafe fn xa_store(xa: &XArray, index: u64, entry: u64, gfp: u32) -> u64 {
     // xa_lock(xa) / xa_unlock(xa) — the no-op model.
     __xa_store(xa, index, entry, gfp)
 }
@@ -2268,13 +2250,7 @@ pub unsafe fn xa_store(
 /// # Safety
 ///
 /// The section's node-validity invariants (through the store).
-pub unsafe fn __xa_cmpxchg_raw(
-    xa: &XArray,
-    index: u64,
-    old: u64,
-    entry: u64,
-    gfp: u32,
-) -> u64 {
+pub unsafe fn __xa_cmpxchg_raw(xa: &XArray, index: u64, old: u64, entry: u64, gfp: u32) -> u64 {
     let mut xas = XaState::new(xa, index);
     let mut curr;
 
@@ -2307,13 +2283,7 @@ pub unsafe fn __xa_cmpxchg_raw(
 /// # Safety
 ///
 /// As [`__xa_cmpxchg_raw`].
-pub unsafe fn __xa_cmpxchg(
-    xa: &XArray,
-    index: u64,
-    old: u64,
-    entry: u64,
-    gfp: u32,
-) -> u64 {
+pub unsafe fn __xa_cmpxchg(xa: &XArray, index: u64, old: u64, entry: u64, gfp: u32) -> u64 {
     xa_zero_to_null(__xa_cmpxchg_raw(xa, index, old, entry, gfp))
 }
 
@@ -2323,13 +2293,7 @@ pub unsafe fn __xa_cmpxchg(
 /// # Safety
 ///
 /// As [`__xa_cmpxchg_raw`].
-pub unsafe fn xa_cmpxchg(
-    xa: &XArray,
-    index: u64,
-    old: u64,
-    entry: u64,
-    gfp: u32,
-) -> u64 {
+pub unsafe fn xa_cmpxchg(xa: &XArray, index: u64, old: u64, entry: u64, gfp: u32) -> u64 {
     // xa_lock(xa) / xa_unlock(xa) — the no-op model.
     __xa_cmpxchg(xa, index, old, entry, gfp)
 }
@@ -2342,12 +2306,7 @@ pub unsafe fn xa_cmpxchg(
 /// # Safety
 ///
 /// As [`__xa_cmpxchg_raw`].
-pub unsafe fn __xa_insert(
-    xa: &XArray,
-    index: u64,
-    entry: u64,
-    gfp: u32,
-) -> i32 {
+pub unsafe fn __xa_insert(xa: &XArray, index: u64, entry: u64, gfp: u32) -> i32 {
     let mut entry = entry;
     if entry == 0 {
         entry = XA_ZERO_ENTRY;
@@ -2369,12 +2328,7 @@ pub unsafe fn __xa_insert(
 /// # Safety
 ///
 /// As [`__xa_cmpxchg_raw`].
-pub unsafe fn xa_insert(
-    xa: &XArray,
-    index: u64,
-    entry: u64,
-    gfp: u32,
-) -> i32 {
+pub unsafe fn xa_insert(xa: &XArray, index: u64, entry: u64, gfp: u32) -> i32 {
     // xa_lock(xa) / xa_unlock(xa) — the no-op model.
     __xa_insert(xa, index, entry, gfp)
 }

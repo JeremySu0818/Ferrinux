@@ -50,6 +50,8 @@
 
 use core::sync::atomic::{fence, Ordering};
 
+pub mod gp;
+
 /// `RCU_DONE_TAIL` (include/linux/rcu_segcblist.h:62) — segment index
 /// 0 (callbacks whose grace period elapsed — ready to invoke; also the
 /// RCU_WAIT head).
@@ -189,14 +191,22 @@ pub fn rcu_seq_snap(s: u64) -> u64 {
 /// pending callbacks on one CPU at this phase).
 pub const DEFAULT_RCU_QHIMARK: i64 = 10000;
 
+/// `DEFAULT_MAX_RCU_BLIMIT` (kernel/rcu/tree.c:419) — the rcu_do_batch
+/// per-loop cap; the call_rcu_core GP-kick branch re-arms it
+/// (`rdp->blimit = default_max_rcu_blimit`, tree.c:3092) — M-B.26.
+pub const DEFAULT_MAX_RCU_BLIMIT: i64 = 10000;
+
 /// The `struct rcu_data` fields the enqueue path
 /// (`__call_rcu_common` + `call_rcu_core`, kernel/rcu/tree.c:
-/// 3059-3100/3150-3204) touches — the GP-machinery fields
-/// (`gp_seq_needed`, `gpwrap`, `dynticks`, `mynode`, `grpmask`...)
-/// belong to the GP slice (design docs/rcu-callback-slice.md §3).
-/// Baseline placement: the per-cpu `rcu_data` (static-zero at this
-/// phase — the cblist's tails NULL-alias until the early-boot
-/// branch's `rcu_segcblist_init`, tree.c:3194-3197).
+/// The `struct rcu_data` fields the enqueue path
+/// (`__call_rcu_common` + `call_rcu_core`, kernel/rcu/tree.c:
+/// 3059-3100/3150-3204) AND the grace-period machine (M-B.26 — the
+/// gp_seq/quiescence/GP-kick legs, tree.h:184-271) touch. The
+/// dynticks-watching fields belong to the FQS slice (design
+/// rcu-grace-slice.md §4), the boost/nocb/task fields to their
+/// config legs. Baseline placement: the per-cpu `rcu_data`
+/// (static-zero at this phase — the cblist's tails NULL-alias until
+/// the early-boot branch's `rcu_segcblist_init`, tree.c:3194-3197).
 pub struct RcuData {
     /// `cblist` (kernel/rcu/tree.h struct rcu_data).
     pub cblist: SegCbList,
@@ -204,34 +214,86 @@ pub struct RcuData {
     pub qlen_last_fqs_check: i64,
     /// `n_force_qs_snap` (tree.h:216, `unsigned long`).
     pub n_force_qs_snap: u64,
-    /// `blimit` (tree.h:218, `long` — touched only inside the GP-kick
-    /// branch, unreachable at this phase).
+    /// `blimit` (tree.h:218, `long` — re-armed by the GP-kick branch,
+    /// tree.c:3092).
     pub blimit: i64,
-    /// The GP-kick seam (design §3): the guard
-    /// `n_cbs > qlen_last_fqs_check + qhimark` (tree.c:3081-3082) is
-    /// evaluated identically; its BODY (note_gp_changes +
-    /// rcu_gp_in_progress + rcu_accelerate_cbs_unlocked /
-    /// rcu_force_quiescent_state — the rcu_state/rcu_node machinery)
-    /// is the GP slice. At this phase the guard requires > 10000
-    /// pending callbacks on one CPU (the reference qhimark); the
-    /// oracle corpus keeps it FALSE on BOTH sides (the C stub's
-    /// branch counter dumps 0 — the recorded explicit untested case).
-    #[doc(hidden)]
-    pub gp_kick_hit: bool,
+    /// `gp_seq` (tree.h:184) — this rdp's view of the GP sequence
+    /// (M-B.26, the GP machine's rdp leg).
+    pub gp_seq: u64,
+    /// `gp_seq_needed` (tree.h:185).
+    pub gp_seq_needed: u64,
+    /// `cpu_no_qs.b.norm` (tree.h:189 + union rcu_noqs tree.h:150-155,
+    /// the `norm` byte). `exp` (the `exp` byte) is pinned 0 (no
+    /// expedited GP); the P record's `cpu_no_qs.s` = norm|exp<<8
+    /// comes from norm alone.
+    pub cpu_no_qs_norm: bool,
+    /// `core_needs_qs` (tree.h:190).
+    pub core_needs_qs: bool,
+    /// `beenonline` (tree.h:191).
+    pub beenonline: bool,
+    /// `gpwrap` (tree.h:192).
+    pub gpwrap: bool,
+    /// `gpwrap_count` (tree.h, the PROVE_RCU-adjacent counter the
+    /// pin's rcu_gpnum_ovf bumps — tree.c:808).
+    pub gpwrap_count: u32,
+    /// `mynode` (tree.h:195) — single-node geometry (design §5):
+    /// modeled as the "is the (only) node" bit. The C harness wires
+    /// it STATICALLY (zero_machines — the guard body's frozen
+    /// note_gp_changes leg requires a real node; invisible to the
+    /// legacy O/K grammar).
+    pub mynode_is_root: bool,
+    /// `grpmask` (tree.h:196) — `1UL << cpu`.
+    pub grpmask: u64,
+    /// `rcu_iw_gp_seq` (tree.h:271 region — the deferred_qs irq_work's
+    /// GP stamp; boot value `gp_seq - 1`, tree.c:4349).
+    pub iw_gp_seq: u64,
+    /// `ticks_this_gp` (tree_stall bookkeeping — zero_cpu_stall_ticks,
+    /// tree_stall.h:217).
+    pub ticks_this_gp: u64,
+    /// `softirq_snap` (tree_stall.h:219, the kstat_softirqs_cpu
+    /// snapshot ≡ 0 env).
+    pub softirq_snap: u64,
+    /// `last_fqs_resched` (tree_stall.h:220).
+    pub last_fqs_resched: u64,
+    /// `rcu_urgent_qs` (tree.h:231 — rcu_disable_urgency_upon_qs,
+    /// tree.c:726).
+    pub rcu_urgent_qs: bool,
+    /// `rcu_need_heavy_qs` (tree.h:230, tree.c:727).
+    pub rcu_need_heavy_qs: bool,
 }
 
 impl RcuData {
     /// The static-zero per-cpu instance (the pre-rcu_init baseline
     /// per-cpu `rcu_data`; the cblist is DISABLED and its tails
     /// alias nothing until the early-boot call_rcu branch
-    /// initializes it).
+    /// initializes it). The GP fields are static-zero too — the
+    /// C harness's zero_machines (the legacy corpus's premise); the
+    /// mynode wiring is the harness's static constant (see the field
+    /// doc); the boot model's nonzero GP fields (norm bit, iw_gp_seq
+    /// `gp_seq - 1`, beenonline, grpmask, ENABLED cblist) are layered
+    /// by the oracle scenario boot (gp.rs `boot_gp` + the
+    /// interpreter).
     pub const fn zeroed() -> Self {
         Self {
             cblist: SegCbList::zeroed(),
             qlen_last_fqs_check: 0,
             n_force_qs_snap: 0,
             blimit: 0,
-            gp_kick_hit: false,
+            gp_seq: 0,
+            gp_seq_needed: 0,
+            cpu_no_qs_norm: false,
+            core_needs_qs: false,
+            beenonline: false,
+            gpwrap: false,
+            gpwrap_count: 0,
+            mynode_is_root: false,
+            grpmask: 0,
+            iw_gp_seq: 0,
+            ticks_this_gp: 0,
+            softirq_snap: 0,
+            last_fqs_resched: 0,
+            rcu_urgent_qs: false,
+            rcu_need_heavy_qs: false,
         }
     }
 }
@@ -251,7 +313,10 @@ impl RcuData {
 /// recorded constant), the irqs-disabled/offline return (:3072-3074
 /// — `irqs_disabled` the caller's captured state, the
 /// `local_irq_save(flags)` seam; `cpu_is_offline` ≡ false at this
-/// phase), the GP-kick guard (:3081-3082 — the seam above)).
+/// phase), the GP-kick guard (:3081-3082) whose BODY is the
+/// grace-period machine's `call_rcu_core_kick` leg (M-B.26 —
+/// `gp` [`gp::Machine`] parameter: the rcu_state/rcu_node injection,
+/// the C harness's global-as-parameter)).
 ///
 /// `check_cb_ovld` (tree.c:3138-3150) is a NO-OP at this phase:
 /// `qovld_calc <= 0` returns immediately (the :3142 "Early boot
@@ -274,6 +339,7 @@ pub unsafe fn call_rcu(
     head: *mut RcuHead,
     func: Option<fn(*mut RcuHead)>,
     irqs_disabled: bool,
+    gp: &mut gp::Machine,
 ) {
     // tree.c:3163-3165 — if (WARN_ON_ONCE(!func)) return; (avoid
     // the NULL-dereference of head->func below — control flow:
@@ -322,14 +388,13 @@ pub unsafe fn call_rcu(
     if irqs_disabled {
         return;
     }
-    // tree.c:3081-3082 — the GP-kick guard (the seam — the body is
-    // the GP slice; NEVER fires at this phase per the header, and
-    // the oracle's C-side counter dumps 0).
-    if rdp.cblist.n_cbs()
-        > rdp.qlen_last_fqs_check + DEFAULT_RCU_QHIMARK
-    {
-        rdp.gp_kick_hit = true;
-    }
+    // tree.c:3081-3082 — the GP-kick guard with its BODY (M-B.26:
+    // the prior slice's stub seam replaced by the grace-period
+    // machine's call_rcu_core_kick — note_gp_changes, the
+    // no-GP-running request leg (rcu_accelerate_cbs_unlocked ->
+    // rcu_start_this_gp), the mid-GP kick leg whose
+    // rcu_force_quiescent_state is the fail-loud FQS seam).
+    gp.call_rcu_core_guard(rdp, head);
 }
 
 /// The GP state the baseline `poll_state_synchronize_rcu_full`
@@ -420,11 +485,7 @@ impl RcuCblist {
     ///
     /// # Safety
     /// Both lists initialized; `rhp` (when Some) a valid head.
-    pub unsafe fn flush_enqueue(
-        &mut self,
-        src: &mut RcuCblist,
-        rhp: Option<*mut RcuHead>,
-    ) {
+    pub unsafe fn flush_enqueue(&mut self, src: &mut RcuCblist, rhp: Option<*mut RcuHead>) {
         // :50 — drclp->head = srclp->head.
         self.head = src.head;
         // :51-55 — tail follows the moved head, else &self.head.
@@ -506,10 +567,7 @@ impl SegCbList {
     /// `WRITE_ONCE(flags, flags | f)`.
     pub fn set_flags(&mut self, flags: u8) {
         unsafe {
-            core::ptr::write_volatile(
-                &raw mut self.flags,
-                self.flags | flags,
-            );
+            core::ptr::write_volatile(&raw mut self.flags, self.flags | flags);
         }
     }
 
@@ -517,10 +575,7 @@ impl SegCbList {
     /// 65-69): `WRITE_ONCE(flags, flags & ~f)`.
     pub fn clear_flags(&mut self, flags: u8) {
         unsafe {
-            core::ptr::write_volatile(
-                &raw mut self.flags,
-                self.flags & !flags,
-            );
+            core::ptr::write_volatile(&raw mut self.flags, self.flags & !flags);
         }
     }
 
@@ -566,8 +621,7 @@ impl SegCbList {
     #[allow(clippy::ptr_eq)]
     pub fn segempty(&self, seg: usize) -> bool {
         if seg == RCU_DONE_TAIL {
-            return &raw const self.head as *mut *mut RcuHead
-                == self.tails[RCU_DONE_TAIL];
+            return &raw const self.head as *mut *mut RcuHead == self.tails[RCU_DONE_TAIL];
         }
         self.tails[seg - 1] == self.tails[seg]
     }
@@ -605,12 +659,7 @@ impl SegCbList {
     /// `rcu_segcblist_add_seglen` (rcu_segcblist.c:117-121):
     /// `WRITE_ONCE(seglen[seg], seglen[seg] + v)`.
     pub fn add_seglen(&mut self, seg: usize, v: i64) {
-        unsafe {
-            core::ptr::write_volatile(
-                &raw mut self.seglen[seg],
-                self.seglen[seg] + v,
-            )
-        };
+        unsafe { core::ptr::write_volatile(&raw mut self.seglen[seg], self.seglen[seg] + v) };
     }
 
     /// `rcu_segcblist_move_seglen` (rcu_segcblist.c:123-137): the
@@ -640,12 +689,7 @@ impl SegCbList {
         // :219 — smp_mb() (Read header comment above).
         fence(Ordering::SeqCst);
         // :220 — WRITE_ONCE(rsclp->len, rsclp->len + v).
-        unsafe {
-            core::ptr::write_volatile(
-                &raw mut self.len,
-                self.len + v,
-            )
-        };
+        unsafe { core::ptr::write_volatile(&raw mut self.len, self.len + v) };
         // :221 — smp_mb() (Read header comment above).
         fence(Ordering::SeqCst);
     }
@@ -742,10 +786,7 @@ impl SegCbList {
         core::ptr::write_volatile(*self.tails.get_unchecked(RCU_NEXT_TAIL), rhp);
         // :337-338 — WRITE_ONCE(rsclp->tails[RCU_NEXT_TAIL],
         // &rhp->next).
-        core::ptr::write_volatile(
-            &raw mut self.tails[RCU_NEXT_TAIL],
-            &raw mut (*rhp).next,
-        );
+        core::ptr::write_volatile(&raw mut self.tails[RCU_NEXT_TAIL], &raw mut (*rhp).next);
     }
 
     /// `rcu_segcblist_entrain` (rcu_segcblist.c:350-370): empty (by
@@ -781,10 +822,7 @@ impl SegCbList {
         core::ptr::write_volatile(*self.tails.get_unchecked(i), rhp);
         // :366-367 — for (; i <= NEXT; i++) tails[i] = &rhp->next.
         while i <= RCU_NEXT_TAIL {
-            core::ptr::write_volatile(
-                &raw mut self.tails[i],
-                &raw mut (*rhp).next,
-            );
+            core::ptr::write_volatile(&raw mut self.tails[i], &raw mut (*rhp).next);
             i += 1;
         }
         true
@@ -826,10 +864,7 @@ impl SegCbList {
         let mut i = RCU_CBLIST_NSEGS - 1;
         loop {
             if self.tails[i] == self.tails[RCU_DONE_TAIL] {
-                core::ptr::write_volatile(
-                    &raw mut self.tails[i],
-                    &raw mut self.head,
-                );
+                core::ptr::write_volatile(&raw mut self.tails[i], &raw mut self.head);
             }
             if i == RCU_DONE_TAIL {
                 break;
@@ -857,9 +892,7 @@ impl SegCbList {
         // :410 — rclp->len = 0.
         cb.len = 0;
         // :411 — *rclp->tail = *rsclp->tails[DONE].
-        *cb.tail = core::ptr::read_volatile(
-            *self.tails.get_unchecked(RCU_DONE_TAIL),
-        );
+        *cb.tail = core::ptr::read_volatile(*self.tails.get_unchecked(RCU_DONE_TAIL));
         // :412 — rclp->tail = rsclp->tails[NEXT].
         cb.tail = self.tails[RCU_NEXT_TAIL];
         // :413 — WRITE_ONCE(*rsclp->tails[DONE], NULL).
@@ -938,10 +971,7 @@ impl SegCbList {
         // :463 — WRITE_ONCE(*rsclp->tails[NEXT], rclp->head).
         core::ptr::write_volatile(*self.tails.get_unchecked(RCU_NEXT_TAIL), cb.head);
         // :464 — WRITE_ONCE(rsclp->tails[NEXT], rclp->tail).
-        core::ptr::write_volatile(
-            &raw mut self.tails[RCU_NEXT_TAIL],
-            cb.tail,
-        );
+        core::ptr::write_volatile(&raw mut self.tails[RCU_NEXT_TAIL], cb.tail);
     }
 
     /// `rcu_segcblist_advance_compact` (rcu_segcblist.c:473-496):
@@ -1003,19 +1033,16 @@ impl SegCbList {
                     break;
                 }
                 let t = self.tails[i];
-                core::ptr::write_volatile(
-                    &raw mut self.tails[RCU_DONE_TAIL],
-                    t,
-                );
+                core::ptr::write_volatile(&raw mut self.tails[RCU_DONE_TAIL], t);
                 self.move_seglen(i, RCU_DONE_TAIL);
                 i += 1;
             }
-        // :533-535 — no segment moved → return.
-        if i == RCU_WAIT_TAIL {
-            return;
-        }
-        // :536 — advance_compact(rsclp, i).
-        self.advance_compact(i);
+            // :533-535 — no segment moved → return.
+            if i == RCU_WAIT_TAIL {
+                return;
+            }
+            // :536 — advance_compact(rsclp, i).
+            self.advance_compact(i);
         }
     }
 
@@ -1036,9 +1063,7 @@ impl SegCbList {
         let mut i = RCU_NEXT_READY_TAIL;
         let mut found = false;
         while i > RCU_DONE_TAIL {
-            if !self.segempty(i)
-                && (self.gp_seq[i].norm.wrapping_sub(gs.norm) as i64) < 0
-            {
+            if !self.segempty(i) && (self.gp_seq[i].norm.wrapping_sub(gs.norm) as i64) < 0 {
                 found = true;
                 break;
             }

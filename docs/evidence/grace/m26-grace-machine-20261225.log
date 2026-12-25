@@ -1,0 +1,54 @@
+M-B.26 grace-period machine differential evidence (2026-12-25T00:49:53Z, HEAD 816ae8e + this unit)
+
+== run.sh dual-corpus (frozen fragments regenerated from pin d88db0af) ==
+== generate (frozen fragments + corpora from the pinned tree) ==
+generated 72 fragments, 23 scenarios, 2892 ops -> /home/jeremy/ferrinux/tools/oracle/rcu/out
+== compile (frozen fragments + harness) ==
+DIFF-PASS[corpus]: 5832 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-gp]: 377 dump lines identical (x8 repeats)
+
+== legacy regression: pre-unit C binary vs new on corpus.txt ==
+diff lines: 6 (all kick_fires_synthetic: NEXT->NEXT_READY accelerate, stamps 4/4, +2 P records — the stub->real observable)
+146c146
+< O 1 E 1 0 0 0 1 1 0 0 0 1 0 0 -1 1 0
+---
+> O 1 E 1 0 1 0 0 1 0 1 1 1 4 4 -1 1 0
+148c148,149
+< O 2 E 2 0 0 0 2 1 0 0 0 2 0 0 -1 2 0
+
+== mutation probes (Rust gp.rs only; expect corpus diff; each reverted) ==
+M1 note_gp_changes new-GP leg re-arm -> false: corpus-gp diff 84 lines (first Q prematurely clears qsmask 14->12)
+M2 seq_endval +1 -> +2: corpus-gp diff 140 lines (endval 5 vs 4 at every C)
+M3 kick guard > -> >=: legacy corpus diff 6 lines (kick_boundary_equal boundary fires: note 1, stamps 4/4, +P)
+gp.rs restored byte-identical after each revert (cmp with saved original).
+
+== unit tests ==
+  test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== consumer fallout and lint/const re-verification (same unit) ==
+The workspace gate run docs/evidence/grace/m26-exercise-20261225.log.gz
+FAILED (exit 101, retained): xarray/lib.rs xa_node_free called the
+4-argument rcu::call_rcu. xarray is the only external consumer of the
+production call_rcu (slub uses its own RcuQueue). Adapted: env-global
+XA_GP_STATE (rcu::gp::Machine, the C rcu_state singleton model,
+following the XA_RCU_DATA precedent; Machine::new const via
+RcuNode/RcuState::zeroed + SeamCounters::ZERO consts), passed to
+call_rcu, re-initialized in xa_env_reset (plain state — no
+self-referential links, unlike the cblist). The GP-kick guard
+n_cbs() > qlen_last_fqs_check + qhimark stays inert on zeroed rdp
+(xarray qlens << 10000), so NO observable changes: xarray 41 tests
+pass and tools/oracle/xarray/run.sh DIFF-PASS 21410 dump lines x8.
+Also from that failed attempt's findings, fixed in gp.rs: clippy
+almost_swapped (unlock_out_push self-write elided — C
+tree.c:1071-1079 keeps WRITE_ONCE(rnp->gp_seq_needed,
+rnp->gp_seq_needed) for racing READ_ONCEs; single-node has rnp_start
+== rnp so the write is a value no-op, commented),
+collapsible_if (poll_gp_seq_start), manual_is_multiple_of (gp_slow),
+4x explicit_auto_deref (gp_tests request() calls). cargo fmt -p
+xarray -p rcu applied (xarray had pre-existing rustfmt debt;
+formatting-only hunks). After all of that: rcu 27 tests pass,
+DIFF-PASS[corpus] 5832 x8, DIFF-PASS[corpus-gp] 377 x8.

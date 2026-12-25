@@ -72,9 +72,7 @@ impl Runner {
         self.out.push_str(&entry_tok(parent));
         self.out.push_str(&format!(
             " {:x} {:x} {:x}",
-            n.tags[0][0],
-            n.tags[1][0],
-            n.tags[2][0]
+            n.tags[0][0], n.tags[1][0], n.tags[2][0]
         ));
         for i in 0..XA_CHUNK_SIZE {
             let e = xa_entry_at(node, i);
@@ -93,8 +91,7 @@ impl Runner {
     /// The C dump_state emitter (the shared grammar, byte-identical).
     fn dump_state(&mut self, op: &str, ret: u64, ret_entry: bool) {
         let head = self.xa.xa_head.load(Ordering::Relaxed);
-        self.out
-            .push_str(&format!("O {} {} ret", self.op_i, op));
+        self.out.push_str(&format!("O {} {} ret", self.op_i, op));
         if ret_entry {
             self.out.push(' ');
             self.out.push_str(&entry_tok(ret));
@@ -162,10 +159,7 @@ impl Runner {
                 self.xa = XArray::new();
                 self.gp_seq = 0;
             }
-            "X" => self
-                .xa
-                .xa_flags
-                .store(a as u32, Ordering::Relaxed),
+            "X" => self.xa.xa_flags.store(a as u32, Ordering::Relaxed),
             "S" => {
                 let entry = if b == -1 { 0 } else { xa_mk_value(b as u64) };
                 ret = unsafe { xa_store(&self.xa, a, entry, GFP_KERNEL) };
@@ -196,8 +190,7 @@ impl Runner {
                 let entry = if b == -1 { 0 } else { xa_mk_value(b as u64) };
                 // The C ret is the sign-extended int (the %llx /
                 // {:x} identity).
-                ret = unsafe { xa_insert(&self.xa, a, entry, GFP_KERNEL) }
-                    as i64 as u64;
+                ret = unsafe { xa_insert(&self.xa, a, entry, GFP_KERNEL) } as i64 as u64;
             }
             "M" => {
                 let old = if b == -1 { 0 } else { xa_mk_value(b as u64) };
@@ -206,9 +199,7 @@ impl Runner {
                 } else {
                     xa_mk_value(c)
                 };
-                ret = unsafe {
-                    xa_cmpxchg(&self.xa, a, old, entry, GFP_KERNEL)
-                };
+                ret = unsafe { xa_cmpxchg(&self.xa, a, old, entry, GFP_KERNEL) };
                 ret_entry = true;
             }
             other => panic!("unknown op {other}"),
@@ -223,13 +214,14 @@ fn scenario_corpus_differential_dump() {
     let corpus_path = match std::env::var("FERRINUX_XARRAY_CORPUS") {
         Ok(p) => p,
         Err(_) => {
-            eprintln!("FERRINUX_XARRAY_CORPUS unset — skipping (run via \
-                       tools/oracle/xarray/run.sh)");
+            eprintln!(
+                "FERRINUX_XARRAY_CORPUS unset — skipping (run via \
+                       tools/oracle/xarray/run.sh)"
+            );
             return;
         }
     };
-    let dump_path = std::env::var("FERRINUX_XARRAY_DUMP")
-        .expect("FERRINUX_XARRAY_DUMP");
+    let dump_path = std::env::var("FERRINUX_XARRAY_DUMP").expect("FERRINUX_XARRAY_DUMP");
     let corpus = std::fs::read_to_string(&corpus_path).unwrap();
 
     let mut out = String::new();

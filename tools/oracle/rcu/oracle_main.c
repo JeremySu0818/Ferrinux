@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * M-B.21c RCU callback-slice oracle harness — the environment model
- * that lets the FROZEN baseline segcblist + call_rcu-enqueue
- * fragments (generate_oracle.py, out/frag_*.h) compile and run on the
- * host, driven by the shared corpus (out/corpus.txt).
+ * M-B.21c + M-B.26 RCU oracle harness — the environment model that
+ * lets the FROZEN baseline fragments (generate_oracle.py, out/frag_*.h)
+ * compile and run on the host, driven by the shared corpora
+ * (out/corpus.txt enqueue slice + out/corpus-gp.txt grace slice).
  *
  * The determinism model here is SIMPLE (unlike the spinlock oracle's
  * rendezvous): the corpus is a CONCRETE op script, the system is
  * single-threaded, so every state dump is byte-exact by construction.
- * The Rust side (rust/kernel/rcu/tests/oracle_dump.rs) replays the identical
- * script through the mirror; run.sh diffs the dumps (x8 repeats).
+ * The Rust side (rust/kernel/rcu/tests/oracle_dump.rs) replays the
+ * identical script through the mirror; run.sh diffs the dumps (x8
+ * repeats).
  *
  * ENVIRONMENT MODEL (each entry cites the baseline it models):
  *  - READ_ONCE/WRITE_ONCE: the ACCESS_PRIVATE volatile pattern (the
@@ -19,58 +20,100 @@
  *    state arrives via g_caller_irqs per op (tree.c:3181's
  *    `local_irq_save(flags)` capture; the frozen call_rcu_core's
  *    :3072 `irqs_disabled_flags(flags)` gate reads it back).
- *  - this_cpu_ptr(&rcu_data) -> &g_rcu_data (the single-CPU per-cpu
- *    model; the design §4 this_cpu seam).
- *  - struct rcu_data: ONLY the fields the frozen enqueue path names
- *    (tree.h: cblist, qlen_last_fqs_check :213, n_force_qs_snap :216,
- *    blimit :218, mynode, grpmask). GP-machinery fields are the GP
- *    slice's.
- *  - struct rcu_node: gp_seq + cbovldmask (the two fields the frozen
- *    rcu_gp_in_progress/check_cb_ovld/poll fragments name); the same
- *    fake node is both rdp->mynode and rcu_get_root().
- *  - rcu_state: gp_seq/expedited_sequence/n_force_qs (the fields the
- *    frozen fragments name). At this phase gp_seq == 0 — the baseline
- *    pre-first-GP value — so the frozen rcu_gp_in_progress is FALSE
- *    and check_cb_ovld takes its qovld_calc <= 0 early return (the
- *    :3142 "Early boot wildcard value").
+ *  - this_cpu_ptr(&rcu_data)/this_cpu_read/this_cpu_write: a SINGLE
+ *    ACTIVE `struct rcu_data rcu_data` plus the four CPUs' canonical
+ *    storage g_rcu_cpus[NUM_CPUS] (the frozen fragments address
+ *    per-cpu state by member PATH through the per-cpu macros, which
+ *    bind against one object named rcu_data): the acting cpu is
+ *    swapped in with activate_cpu() and written back with
+ *    sync_back() (set per op: E/T/A/C/M/N/X/G act as cpu 0 — G/C are
+ *    the GP-kthread model, which runs on cpu 0, the frozen
+ *    rcu_gp_init `this_cpu_ptr(&rcu_data)` QS-report leg — Q
+ *    activates its cpu; every dump runs with cpu 0 active and
+ *    synced, and only the ACTIVE object's cblist is ever
+ *    dereferenced).
+ *  - struct rcu_data: the fields the frozen enqueue + GP-MACHINERY
+ *    fragments name (tree.h: gp_seq, gp_seq_needed, cpu_no_qs
+ *    (union rcu_noqs, tree.h:152-157), core_needs_qs, beenonline,
+ *    gpwrap, gpwrap_count, mynode, grpmask, ticks_this_gp, cblist,
+ *    qlen_last_fqs_check, n_cbs_invoked omitted, n_force_qs_snap,
+ *    blimit, cpu (rcu_report_qs_rdp's WARN identity), rcu_iw_gp_seq
+ *    (rcu_gpnum_ovf), last_sched_clock (the !PROVE_RCU dead write),
+ *    softirq_snap/last_fqs_resched (zero_cpu_stall_ticks),
+ *    rcu_urgent_qs/rcu_need_heavy_qs/rcu_forced_tick
+ *    (rcu_disable_urgency_upon_qs); the dynticks watching fields
+ *    belong to the FQS slice).
+ *  - struct rcu_node: the fields the frozen fragments name (tree.h
+ *    order); the tree is the SINGLE-NODE geometry (4 possible CPUs
+ *    under FANOUT 64 -> rcu_num_lvls 1, rcu_num_nodes 1 — the
+ *    rcu_init_geometry outcome, design rcu-grace-slice.md §5); the
+ *    boost/exp/nocb fields are the config-reduced dead set (omitted
+ *    with the same env-struct precedent as before).
+ *  - struct rcu_state: node[1] + level[2] + the GP bookkeeping the
+ *    frozen fragments write (gp_seq, gp_flags, gp_state, the polled-
+ *    API trio, expedited_sequence, the jiffies_* stall fields, n_force_qs,
+ *    gp_start/end/activity/req_activity, srs_* the synchronize_rcu-
+ *    normal pool — EMPTY forever (no sr users at this phase): the
+ *    FROZEN rcu_sr_normal_gp_init/cleanup take their first early
+ *    returns; gp_kthread is NULL — the payload has no kthreads, so
+ *    rcu_gp_kthread_wake's real body no-ops and gp_wake_seq stays 0
+ *    (the P record asserts it).
  *  - rcu_scheduler_active = RCU_SCHEDULER_INACTIVE (0) — the phase
  *    premise of the __call_rcu_common early-boot branch WARNs.
- *  - rcu_is_watching() = true (the boot CPU in kernel context — the
- *    invoke_rcu_core gate never fires; the GP-slice dynticks model
- *    replaces this at its slice).
- *  - cpu_is_offline/smp_processor_id: the single online boot CPU.
- *  - rcu_async_should_hurry: the FROZEN !CONFIG_RCU_LAZY inline
- *    (rcu.h:532) — returns false.
- *  - enable_rcu_lazy: the FROZEN-definition it stands for (the
- *    tree.c:3230 `#define enable_rcu_lazy false` under !RCU_LAZY).
- *  - The GP-MACHINERY SEAM (design §3 — never entered by any corpus
- *    scenario at the reference qhimark=10000 except the explicit
- *    synthetic-kick scenarios, where the C stubs' counters vs the
- *    mirror's guard-flag are compared): note_gp_changes,
- *    rcu_accelerate_cbs_unlocked, rcu_force_quiescent_state,
- *    invoke_rcu_core count branches; call_rcu_nocb counts (must
- *    remain 0 — rcu_rdp_is_offloaded is the frozen tree_plugin.h
- *    function and reduces to false via the frozen
- *    rcu_segcblist_is_offloaded's IS_ENABLED(CONFIG_RCU_NOCB_CPU) ==
- *    0 path).
+ *  - rcu_is_watching() = true (the boot CPU in kernel context).
+ *  - cpu_is_offline: false; smp_processor_id: g_this_cpu.
+ *  - rcu_async_should_hurry/enable_rcu_lazy: the FROZEN !RCU_LAZY
+ *    definitions.
+ *  - jiffies: a CONSTANT 0 — the stall recorders (CONFIG_RCU_STALL_
+ *    COMMON=y) run their real bookkeeping but no stall can age;
+ *    rcu_jiffies_till_stall_check: an env constant (value never
+ *    reaches a dump).
+ *  - THE GP-KTHREAD / SOFTIRQ / SCHEDULER SEAM (design
+ *    rcu-grace-slice.md §4): the corpus ops ARE the environment
+ *    events — G is the kthread's reqwait wake calling the FROZEN
+ *    rcu_gp_init; C is the fqs-loop exit (the FROZEN
+ *    rcu_gp_fqs_check_wake plus its completion clauses; the timer-
+ *    driven rcu_gp_fqs/force_qs_rnp scan is NOT modeled); Q <cpu> is
+ *    the tick-determined ("outside a read-side crit sect" — the
+ *    scheduler's determination, the op's meaning) + FROZEN rcu_qs and
+ *    the FROZEN rcu_core leg rcu_check_quiescent_state. The
+ *    rcu_do_batch invoke leg is the slub-init oracle's (M-B.25);
+ *    DONE segments are observed, never invoked, here.
+ *  - Fail-loud seam counters (BAD at exit unless stated): g_fqs
+ *    (rcu_force_quiescent_state — the dynticks FQS slice; the corpus
+ *    never fires the kick guard with a GP in progress), g_nocb,
+ *    g_invoke_core, g_poll_new (start_poll_synchronize_rcu — the
+ *    sr-pool-exhaustion leg, unreachable with an empty pool),
+ *    g_sr_complete/g_sr_put/g_queue_work (the sr-normal completion
+ *    machinery — unreachable with srs_wait_tail NULL), g_exp_report
+ *    (rcu_report_exp_rdp — cpu_no_qs.b.exp is never set),
+ *    g_dump_blkd (tree_stall diagnostics, unreachable with an empty
+ *    blkd_tasks), gp_wake_seq stays 0 (P column).
  *  - WARN_ON_ONCE: per-callsite counted ONCE (the WARN count is
  *    dumped); debug_rcu_head_queue is the FROZEN !DEBUG_OBJECTS
- *    variant (returns 0); pr_err/mem_dump_obj/kasan/tracepoints/
- *    lockdep/RCU_LOCKDEP_WARN/RCU_NOCB_LOCKDEP_WARN: no-ops (the
- *    tracepoints are runtime-gated observation hooks; the lockdep
- *    assertions are diagnostics whose arguments are discarded).
- *  - ULONG_CMP_LT/GE: the wrapping signed-difference semantics of the
- *    baseline macros (minmax.h) — the typecheck() debug half is
- *    dropped.
- *  - atomic_t/atomic_inc_return: only reachable through the dead
- *    double-free branch (debug_rcu_head_queue == 0).
- *  - qhimark: the tree.c:422 `static long qhimark =
- *    DEFAULT_RCU_QHIMARK;` model at the DEFAULT (the module_param
- *    0444 write path is never exercised). qovld_calc: 0 (the early
- *    return). DEFAULT_MAX_RCU_BLIMIT: tree.c:419.
+ *    variant; pr_* / kasan / tracepoints / lockdep / ASSERT_EXCLUSIVE_
+ *    WRITER: no-ops (observation hooks / diagnostics).
+ *  - ULONG_CMP_LT/GE: the wrapping signed-difference semantics
+ *    (minmax.h).
+ *  - qhimark/seq_gpwrap_lag/rcu_gp_slow_suppress: the tree.c static
+ *    defaults (the module-param write paths never exercised);
+ *    PER_RCU_NODE_PERIOD (tree.c:213), RCU_GP_FLAG_* + RCU_GP_*
+ *    (tree.h:445-458), SR_NORMAL_GP_WAIT_HEAD_MAX/SR_MAX_USERS_
+ *    WAKE_FROM_GP (tree.h:339-340) frozen as env constants with
+ *    citations.
+ *  - CPU hotplug: qsmaskinitnext is the boot-online set (the
+ *    rcu_cpu_notify CPU_STARTING effect, applied in reset_scenario_gp
+ *    ONLY; the legacy corpus keeps the static-zero pre-rcu_init
+ *    premise of the enqueue slice).
+ *  - Blocked readers (CONFIG_PREEMPT_RCU=y machinery): blkd_tasks is
+ *    the static EMPTY list (no task ever blocks inside a read-side
+ *    crit sect until the reader increment, design §7 G-2/G-3); the
+ *    FROZEN rcu_preempt_has_tasks/blocked_readers_cgp/
+ *    check_blocked_tasks run real code over it.
  */
 
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +123,11 @@
 
 typedef long long ll_t; /* printf casts only */
 typedef unsigned char u8; /* linux/types.h (the segcblist flags field) */
+typedef uint16_t u16; /* linux/types.h (union rcu_noqs) */
+typedef uint32_t u32; /* linux/types.h (union rcu_special) */
 
+#define ULONG_MAX (~0UL)
+#define BITS_PER_LONG 64
 #define WRITE_ONCE(x, val)                                                   \
 	({ *(volatile __typeof__(x) *)&(x) = (val); })
 #define READ_ONCE(x)                                                         \
@@ -88,7 +135,12 @@ typedef unsigned char u8; /* linux/types.h (the segcblist flags field) */
 		const volatile __typeof__(x) *__p = &(x);                      \
 		*__p;                                                          \
 	})
+#define data_race(x) (x)
 #define smp_mb() __atomic_thread_fence(__ATOMIC_SEQ_CST)
+#define smp_store_release(p, v)                                              \
+	do {                                                                   \
+		__atomic_store_n((p), (v), __ATOMIC_RELEASE);                  \
+	} while (0)
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
 #define barrier() __atomic_thread_fence(__ATOMIC_ACQUIRE)
@@ -97,6 +149,9 @@ typedef unsigned char u8; /* linux/types.h (the segcblist flags field) */
 #define ULONG_CMP_GE(a, b) ((long)((a) - (b)) >= 0)
 #define IS_ENABLED(cfg) 0
 #define TPS(x) x
+#define container_of(ptr, type, member)                                      \
+	((type *)((char *)(ptr)-offsetof(type, member)))
+#define __releases(x) /* sparse annotation */
 
 static int g_warn_count; /* WARN_ON_ONCE sites warned (per-site ONCE) */
 #define WARN_ON_ONCE(cond)                                                   \
@@ -116,6 +171,81 @@ static int g_warn_count; /* WARN_ON_ONCE sites warned (per-site ONCE) */
 #define RCU_NOCB_LOCKDEP_WARN(cond, name)                                    \
 	do {                                                                   \
 	} while (0)
+#define ASSERT_EXCLUSIVE_WRITER(x)                                           \
+	do {                                                                   \
+		(void)(x);                                                     \
+	} while (0)
+#define ASSERT_EXCLUSIVE_READ(x)                                             \
+	do {                                                                   \
+		(void)(x);                                                     \
+	} while (0)
+#define raw_lockdep_assert_held_rcu_node(rnp) ((void)0)
+#define rcu_lockdep_assert_cblist_protected(rdp) ((void)0)
+#define lockdep_assert_cpus_held() ((void)0)
+#define pr_err(...)                                                           \
+	do {                                                                   \
+	} while (0)
+static inline void mem_dump_obj(void *obj) { (void)obj; }
+#define kasan_record_aux_stack(x)                                            \
+	do {                                                                   \
+		(void)(x);                                                     \
+	} while (0)
+#define trace_rcu_callback(...) ((void)0)
+#define trace_rcu_segcb_stats(...) ((void)0)
+#define trace_rcu_grace_period(...) ((void)0)
+#define trace_rcu_grace_period_init(...) ((void)0)
+#define trace_rcu_quiescent_state_report(...) ((void)0)
+#define trace_rcu_this_gp(...) ((void)0)
+#define trace_rcu_unlock_preempted_task(...) ((void)0)
+#define trace_rcu_utilization(...) ((void)0)
+
+typedef struct { int counter; } atomic_t;
+#define atomic_inc_return(a) (++(a)->counter)
+#define atomic_read(a) ((a)->counter)
+#define atomic_set(a, v) ((a)->counter = (v))
+#define atomic_inc(a) ((void)++(a)->counter)
+#define atomic_dec(a) ((void)--(a)->counter)
+#define atomic_read_acquire(a) ((a)->counter)
+#define atomic_cmpxchg_acquire(a, o, n)                                      \
+	({                                                                     \
+		int __o = (a)->counter;                                        \
+		if (__o == (o))                                                \
+			(a)->counter = (n);                                    \
+		__o;                                                           \
+	})
+
+static inline void jiffies_env_unused(void) {}
+#define jiffies (0UL)
+static inline unsigned long rcu_jiffies_till_stall_check(void) { return 21; }
+#define kstat_softirqs_cpu(v, c) (0UL)
+static inline void schedule_timeout_idle(unsigned long d) { (void)d; }
+static inline bool tick_nohz_full_cpu(int cpu) { (void)cpu; return false; }
+static inline void tick_dep_clear_cpu(int c, int d) { (void)c; (void)d; }
+#define TICK_DEP_BIT_RCU 3 /* the env bit index (the value never
+			    * reaches a dump; timer.c's enum) */
+#define in_irq() false
+#define in_hardirq() false
+#define in_serving_softirq() false
+#define preempt_disable() ((void)0)
+#define preempt_enable() ((void)0)
+#define noinline /* linux/compiler.h model (attributes are
+		  * codegen hints, observationally inert here) */
+#define noinline_for_stack /* ditto */
+#define rcu_read_lock() ((void)0) /* the env flavor (the frozen
+				   * fragments here never sleep in
+				   * a read-side crit sect) */
+#define rcu_read_unlock() ((void)0)
+static void rcu_strict_gp_boundary(void *unused) { (void)unused; }
+#define on_each_cpu(f, i, w)                                               \
+	do {                                                               \
+		(void)(f);                                                 \
+		(void)(i);                                                 \
+		(void)(w);                                                 \
+	} while (0) /* the !CONFIG_RCU_STRICT_GRACE_PERIOD call is
+		      * dead code, but it must parse */
+#define cond_resched_tasks_rcu_qs() ((void)0)
+static inline void swake_up_one(void *w) { (void)w; }
+
 #define BIT(n) (1UL << (n))
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define BUILD_BUG_ON(c)                                                      \
@@ -133,22 +263,84 @@ static int g_warn_count; /* WARN_ON_ONCE sites warned (per-site ONCE) */
 	do {                                                                   \
 		(void)(rnp);                                                   \
 	} while (0)
-#define raw_lockdep_assert_held_rcu_node(rnp) ((void)0)
-#define lockdep_assert_cpus_held() ((void)0)
-#define pr_err(...)                                                           \
+#define raw_spin_lock_irq_rcu_node(rnp)                                      \
 	do {                                                                   \
+		(void)(rnp);                                                   \
 	} while (0)
-static inline void mem_dump_obj(void *obj) { (void)obj; }
-#define kasan_record_aux_stack(x)                                            \
+#define raw_spin_unlock_irq_rcu_node(rnp)                                    \
 	do {                                                                   \
-		(void)(x);                                                     \
+		(void)(rnp);                                                   \
 	} while (0)
-#define trace_rcu_callback(...) ((void)0)
-#define trace_rcu_segcb_stats(...) ((void)0)
-#define trace_rcu_grace_period(...) ((void)0)
+#define raw_spin_trylock_rcu_node(rnp)                                       \
+	({                                                                     \
+		(void)(rnp);                                                   \
+		1;                                                             \
+	})
+#define raw_spin_lock_irqsave_rcu_node(rnp, flags)                           \
+	do {                                                                   \
+		(void)(rnp);                                                   \
+		(flags) = 0;                                                   \
+	} while (0)
+#define raw_spin_unlock_irqrestore_rcu_node(rnp, flags)                      \
+	do {                                                                   \
+		(void)(rnp);                                                   \
+		(void)(flags);                                                 \
+	} while (0)
+#define arch_spin_lock(l)                                                    \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define arch_spin_unlock(l)                                                  \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
 
-typedef struct { int counter; } atomic_t;
-#define atomic_inc_return(a) (++(a)->counter)
+/* the list/llist primitives (env layout types — the pin's list.h) */
+struct list_head { struct list_head *next, *prev; };
+static inline void INIT_LIST_HEAD(struct list_head *h) { h->next = h; h->prev = h; }
+static inline int list_empty(const struct list_head *h) { return h->next == h; }
+struct llist_node { struct llist_node *next; };
+struct llist_head { struct llist_node *first; };
+#define llist_add(newp, head)                                                \
+	({                                                                     \
+		(newp)->next = (head)->first;                                  \
+		(head)->first = (newp);                                        \
+		true;                                                          \
+	})
+#define llist_for_each_safe(pos, n, node)                                    \
+	for ((pos) = (node); (pos) && ((n) = (pos)->next, true); (pos) = (n))
+struct swait_queue_head { int unused; };
+struct work_struct { int unused; };
+struct workqueue_struct;
+#define sync_wq ((struct workqueue_struct *)0)
+/* include/linux/sched.h:790-798 (union rcu_special — the env copy,
+ * field-for-field; only b.need_qs is ever touched: rcu_qs()'s
+ * WRITE_ONCE false) */
+union rcu_special {
+	struct {
+		u8 blocked;
+		u8 need_qs;
+		u8 exp_hint; /* Hint for performance. */
+		u8 need_mb; /* Readers need smp_mb(). */
+	} b; /* Bits. */
+	u32 s; /* Set of bits. */
+};
+struct task_struct {
+	struct list_head rcu_node_entry; /* tree.h task member */
+	int pid;
+	union rcu_special rcu_read_unlock_special; /* sched.h:952 */
+};
+static struct task_struct g_current_task; /* the acting context */
+#define current (&g_current_task)
+static unsigned long find_next_bit_env(const unsigned long *addr,
+				       unsigned long size,
+				       unsigned long offset)
+{
+	for (unsigned long i = offset; i < size; i++)
+		if (*addr & (1UL << i))
+			return i;
+	return size;
+}
 
 /* ---- the frozen fragments (generate_oracle.py) — first the layout
  * types (the environment structs below name them) ---- */
@@ -164,6 +356,15 @@ typedef struct { int counter; } atomic_t;
 #include "frag_rcu_seq_done_exact.h"
 #include "frag_debug_rcu_head_queue.h"
 #include "frag_rcu_async_should_hurry_off.h"
+
+/* M-B.26: the rcu.h sequence arithmetic (kernel/rcu/rcu.h:103-205) */
+#include "frag_seq_start.h"
+#include "frag_seq_endval.h"
+#include "frag_seq_end.h"
+#include "frag_seq_snap.h"
+#include "frag_seq_started.h"
+#include "frag_seq_completed_gp.h"
+#include "frag_seq_new_gp.h"
 
 #include "frag_segcbl_consts.h"
 #include "frag_rcu_cblist_struct.h"
@@ -182,58 +383,233 @@ static bool g_caller_irqs; /* the op's pre-call irq state */
 	do {                                                                   \
 		(void)(f);                                                     \
 	} while (0)
+#define local_irq_disable() ((void)0)
+#define local_irq_enable() ((void)0)
 #define irqs_disabled_flags(f) (!!(f))
 #define cpu_is_offline(c) (false)
-#define smp_processor_id() (0)
 static inline bool rcu_is_watching(void) { return true; }
-#define this_cpu_ptr(p) (&g_rcu_data)
 #define enable_rcu_lazy false /* the tree.c:3230 !RCU_LAZY define */
 
 #define DEFAULT_RCU_QHIMARK 10000  /* tree.c:421 */
 #define DEFAULT_MAX_RCU_BLIMIT 10000 /* tree.c:419 */
 static long qhimark = DEFAULT_RCU_QHIMARK; /* tree.c:422 model */
 static long qovld_calc; /* 0: the check_cb_ovld early return */
+static int gp_preinit_delay; /* tree.c module-param models: the */
+static int gp_init_delay;    /* gp_slow() delays stay 0 (never    */
+static int gp_cleanup_delay; /* schedule_timeout_idle sees > 0)  */
+static unsigned long seq_gpwrap_lag = ULONG_MAX / 4; /* tree.c:777 */
+static atomic_t *rcu_gp_slow_suppress; /* tree.c:1339 model */
+#define PER_RCU_NODE_PERIOD 3 /* tree.c:213 */
+
+/* tree.h:445-458 (the GP kthread command/state vocabulary) */
+#define RCU_GP_FLAG_INIT 0x1
+#define RCU_GP_FLAG_FQS 0x2
+#define RCU_GP_FLAG_OVLD 0x4
+#define RCU_GP_IDLE 0
+#define RCU_GP_WAIT_GPS 1
+#define RCU_GP_DONE_GPS 2
+#define RCU_GP_ONOFF 3
+#define RCU_GP_INIT 4
+#define RCU_GP_WAIT_FQS 5
+#define RCU_GP_DOING_FQS 6
+#define RCU_GP_CLEANUP 7
+#define RCU_GP_CLEANED 8
+
+/* tree.h:339-345 (the synchronize_rcu-normal pool dimensions) */
+#define SR_MAX_USERS_WAKE_FROM_GP 5
+#define SR_NORMAL_GP_WAIT_HEAD_MAX 5
+struct sr_wait_node {
+	atomic_t inuse;
+	struct llist_node node;
+};
+
+/* union rcu_noqs (tree.h:152-157 — the env copy, field-for-field) */
+union rcu_noqs {
+	struct {
+		u8 norm;
+		u8 exp;
+	} b; /* Bits. */
+	u16 s; /* Set of bits, aggregate OR here. */
+};
 
 #define RCU_SCHEDULER_INACTIVE 0
 static int rcu_scheduler_active = RCU_SCHEDULER_INACTIVE;
 
 struct rcu_node {
-	unsigned long gp_seq;      /* the root-node counter (poll) */
-	unsigned long cbovldmask;  /* check_cb_ovld */
+	unsigned long gp_seq;      /* tree.h:46 */
+	unsigned long gp_seq_needed; /* :47 */
+	unsigned long completedqs; /* :48 */
+	unsigned long qsmask;      /* :49-54 */
+	unsigned long rcu_gp_init_mask; /* :55 */
+	unsigned long qsmaskinit;  /* :56-59 */
+	unsigned long qsmaskinitnext; /* :60 */
+	unsigned long cbovldmask;  /* :73 */
+	unsigned long grpmask;     /* :75-76 */
+	int grplo;                 /* :77 */
+	int grphi;                 /* :78 */
+	u8 grpnum;                 /* :79 */
+	u8 level;                  /* :80 */
+	bool wait_blkd_tasks;      /* :81-84 */
+	struct rcu_node *parent;   /* :85 */
+	struct list_head blkd_tasks; /* :86-89 — the static empty list */
+	struct list_head *gp_tasks;  /* :90-93 */
+	struct list_head *exp_tasks; /* :94-98 — always NULL (no expedited GP) */
 };
-static struct rcu_node g_rnp; /* BOTH mynode and rcu_get_root() */
-#define rcu_get_root() (&g_rnp)
 
 static struct rcu_state_env {
-	unsigned long gp_seq;               /* rcu_gp_in_progress */
-	unsigned long expedited_sequence;   /* poll_full */
-	unsigned long n_force_qs;           /* call_rcu_core kick */
+	struct rcu_node node[1];   /* tree.h:357 (single-node geometry) */
+	struct rcu_node *level[2]; /* :358 */
+	int ncpus;                 /* :360 */
+	int n_online_cpus;         /* :361 */
+	unsigned long gp_seq;      /* :365 (rcu_gp_in_progress, poll) */
+	unsigned long gp_max;      /* :366 */
+	struct task_struct *gp_kthread; /* :368 — NULL: no kthreads yet */
+	short gp_flags;            /* :371 */
+	short gp_state;            /* :372 */
+	unsigned long gp_wake_time; /* :373 */
+	unsigned long gp_wake_seq;  /* :374 — stays 0 (P asserts) */
+	struct swait_queue_head gp_wq; /* :369 (the swait the wake
+					* targets; no real waiters) */
+	unsigned long gp_seq_polled; /* :375 */
+	unsigned long gp_seq_polled_snap; /* :376 */
+	unsigned long gp_seq_polled_exp_snap; /* :377 */
+	unsigned long expedited_sequence; /* :383 — poll_full */
+	unsigned long jiffies_force_qs;   /* :391 */
+	unsigned long n_force_qs;         /* :395 (call_rcu_core kick) */
+	unsigned long gp_start;           /* :396 */
+	unsigned long gp_end;             /* :398 */
+	unsigned long gp_activity;        /* :399 */
+	unsigned long gp_req_activity;    /* :401 */
+	unsigned long jiffies_stall;      /* :403 */
+	int nr_fqs_jiffies_stall;         /* :405 */
+	unsigned long jiffies_resched;    /* :409 */
+	unsigned long n_force_qs_gpstart; /* :410 */
+	int ofl_lock;                     /* :415 (arch no-op) */
+	struct llist_head srs_next;       /* :421 — empty forever */
+	struct llist_node *srs_wait_tail; /* :422 */
+	struct llist_node *srs_done_tail; /* :423 */
+	struct sr_wait_node srs_wait_nodes[SR_NORMAL_GP_WAIT_HEAD_MAX]; /* :424 */
+	struct work_struct srs_cleanup_work; /* :425 */
+	atomic_t srs_cleanups_pending;       /* :426 */
 } rcu_state;
 
+/* The SINGLE-NODE geometry (rcu_init_geometry for 4 possible CPUs —
+ * design rcu-grace-slice.md §5). The rcu.h:400-433 walk macros are the
+ * env reductions, cited one-for-one. */
+static int rcu_num_lvls = 1;
+static int rcu_num_nodes = 1;
+#define rcu_get_root() (&rcu_state.node[0])
+#define rcu_first_leaf_node() (rcu_state.level[rcu_num_lvls - 1])
+#define rcu_is_leaf_node(rnp) ((rnp)->level == rcu_num_lvls - 1)
+#define rcu_is_last_leaf_node(rnp) (&(rnp)[0] == &rcu_state.node[rcu_num_nodes - 1])
+#define rcu_for_each_node_breadth_first(rnp)                                 \
+	for ((rnp) = &rcu_state.node[0];                                     \
+	     (rnp) < &rcu_state.node[rcu_num_nodes]; (rnp)++)
+#define rcu_for_each_leaf_node(rnp)                                          \
+	for ((rnp) = rcu_first_leaf_node();                                  \
+	     (rnp) < &rcu_state.node[rcu_num_nodes]; (rnp)++)
+#define rcu_find_next_bit(rnp, cpu, mask)                                    \
+	((rnp)->grplo + find_next_bit_env(&(mask), BITS_PER_LONG, (cpu)))
+#define for_each_leaf_node_cpu_mask(rnp, cpu, mask)                          \
+	for ((cpu) = rcu_find_next_bit((rnp), 0, (mask));                    \
+	     (cpu) <= (rnp)->grphi;                                          \
+	     (cpu) = rcu_find_next_bit((rnp), (cpu) + 1 - (rnp)->grplo,      \
+				       (mask)))
+
+#define NUM_CPUS 4 /* the harness geometry (design §1) */
+
 struct rcu_data {
-	struct rcu_segcblist cblist;
-	struct rcu_node *mynode;
-	unsigned long grpmask;
+	unsigned long gp_seq;      /* tree.h:190 */
+	unsigned long gp_seq_needed; /* :191 */
+	union rcu_noqs cpu_no_qs;  /* :193 */
+	bool core_needs_qs;        /* :194 */
+	bool beenonline;           /* :195 */
+	bool gpwrap;               /* :196 */
+	struct rcu_node *mynode;   /* :199 */
+	unsigned long grpmask;     /* :200 */
+	struct rcu_segcblist cblist; /* :208 */
 	long qlen_last_fqs_check;  /* tree.h:213 */
 	unsigned long n_force_qs_snap; /* tree.h:216 */
 	long blimit;               /* tree.h:218 */
+	int cpu;                   /* the rdp identity (qs WARN) */
+	unsigned gpwrap_count;     /* tree.h:197 model */
+	unsigned long rcu_iw_gp_seq; /* the deferred_qs irq_work gp_seq */
+	unsigned long ticks_this_gp; /* tree.h:201 (stall ticks) */
+	unsigned long softirq_snap; /* tree_stall bookkeeping */
+	unsigned long last_fqs_resched; /* tree_stall bookkeeping */
+	unsigned long last_sched_clock; /* !PROVE_RCU dead-write target */
+	bool rcu_urgent_qs;        /* tree.h:232 */
+	bool rcu_need_heavy_qs;    /* tree.h:231 */
+	bool rcu_forced_tick;      /* tree.h:233 */
 };
-static struct rcu_data g_rcu_data;
+/* The per-cpu model: the frozen fragments address per-cpu fields by
+ * MEMBER PATH through the per-cpu macros (this_cpu_read(rcu_data
+ * .cpu_no_qs.b.norm), this_cpu_ptr(&rcu_data)), which in C can only
+ * bind against ONE object literally named rcu_data. The model is
+ * therefore a single ACTIVE struct rcu_data plus the four CPUs'
+ * canonical storage g_rcu_cpus[]: activate_cpu(c) swaps the acting
+ * CPU's copy in and sync_back() writes it out. The ACTIVE object is
+ * the only one whose cblist may ever be dereferenced (its tails
+ * alias &rcu_data.head); the saved copies hold only scalar GP
+ * fields between ops, which is all the dumps read. per_cpu_ptr()
+ * hands out the canonical array — the sole frozen per_cpu_ptr
+ * consumer (gp_cleanup's cbovldmask cb_ovld reset) is unreachable
+ * with cbovldmask always 0. */
+static struct rcu_data rcu_data; /* the ACTIVE cpu's copy */
+static struct rcu_data g_rcu_cpus[NUM_CPUS]; /* canonical storage */
+static int g_this_cpu; /* the acting CPU (the this_cpu_* seam) */
+#define this_cpu_ptr(p) (&rcu_data)
+#define raw_cpu_ptr(p) (&rcu_data)
+/* The frozen fragments pass the FULL per-cpu member path
+ * (this_cpu_read(rcu_data.cpu_no_qs.b.norm)), so the macros are the
+ * identity: they resolve directly against the active object, whose
+ * name is rcu_data. */
+#define this_cpu_read(m) (m)
+#define this_cpu_write(m, v) ((m) = (v))
+#define __this_cpu_read(m) (m)
+#define __this_cpu_write(m, v) ((m) = (v))
+#define per_cpu_ptr(p, c) ((void)(c), &g_rcu_cpus[c])
+#define smp_processor_id() (g_this_cpu)
 
-/* The GP-machinery seam stubs (design §3). Counters dumped; the
- * corpus's only kick-firing scenarios are the synthetic qlen ones,
- * and the dump compares the counters vs the mirror's guard flag. */
-static int g_note_gp, g_accel_unlocked, g_fqs, g_invoke_core, g_nocb;
-static void note_gp_changes(struct rcu_data *rdp)
+static void sync_back(void)
 {
-	(void)rdp; g_note_gp++;
+	g_rcu_cpus[g_this_cpu] = rcu_data;
 }
+
+/* Make cpu c's canonical copy the active object. The canonical
+ * cblist tails (set by rcu_segcblist_init at boot) alias
+ * g_rcu_cpus[c].cblist.head; rebase them onto the ACTIVE object's
+ * head so the frozen cblist code's slot writes land in the live
+ * object — the one object whose cblist may be dereferenced. */
+static void activate_cpu(int c)
+{
+	if (c == g_this_cpu)
+		return;
+	sync_back();
+	rcu_data = g_rcu_cpus[c];
+	for (int i = 0; i < RCU_CBLIST_NSEGS; i++)
+		if (rcu_data.cblist.tails[i] == &g_rcu_cpus[c].cblist.head)
+			rcu_data.cblist.tails[i] = &rcu_data.cblist.head;
+	g_this_cpu = c;
+}
+
+static void load_active0(void)
+{
+	rcu_data = g_rcu_cpus[0];
+	for (int i = 0; i < RCU_CBLIST_NSEGS; i++)
+		if (rcu_data.cblist.tails[i] == &g_rcu_cpus[0].cblist.head)
+			rcu_data.cblist.tails[i] = &rcu_data.cblist.head;
+}
+
+/* Fail-loud seam counters (the header's citations): these SUBSYSTEMS
+ * are out of this increment (FQS forcing, expedited GPs, the sr-
+ * normal completion machinery, stall diagnostics). */
+static int g_fqs, g_invoke_core, g_nocb, g_poll_new, g_sr_complete;
+static int g_sr_put, g_queue_work, g_exp_report, g_dump_blkd;
+static int g_note_gp; /* note_gp_changes CALLS IN (the dump column —
+		       * the stub counter's semantics, kept via the
+		       * entry wrapper below) */
 static void invoke_rcu_core(void) { g_invoke_core++; }
-static void rcu_accelerate_cbs_unlocked(struct rcu_node *rnp,
-					struct rcu_data *rdp)
-{
-	(void)rnp; (void)rdp; g_accel_unlocked++;
-}
 static void rcu_force_quiescent_state(void) { g_fqs++; }
 static void call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *head,
 			  unsigned long flags, bool lazy)
@@ -241,6 +617,27 @@ static void call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *head,
 	(void)rdp; (void)head; (void)flags; (void)lazy; g_nocb++;
 }
 static void rcu_leak_callback(struct rcu_head *head) { (void)head; }
+static void start_poll_synchronize_rcu(void) { g_poll_new++; }
+static void rcu_sr_normal_complete(struct llist_node *node)
+{
+	(void)node; g_sr_complete++;
+}
+static void rcu_sr_put_wait_head(struct llist_node *node)
+{
+	(void)node; g_sr_put++;
+}
+static int queue_work(struct workqueue_struct *w, struct work_struct *work)
+{
+	(void)w; (void)work; g_queue_work++; return 0;
+}
+static void dump_blkd_tasks(struct rcu_node *n, int count)
+{
+	(void)n; (void)count; g_dump_blkd++;
+}
+static void rcu_report_exp_rdp(struct rcu_data *rdp)
+{
+	(void)rdp; g_exp_report++;
+}
 
 /* ---- the remaining frozen fragments ---- */
 
@@ -257,6 +654,63 @@ bool poll_state_synchronize_rcu_full(struct rcu_gp_seq *gsp);
 #include "frag_rcu_rdp_is_offloaded.h"
 #include "frag_check_cb_ovld_locked.h"
 #include "frag_check_cb_ovld.h"
+
+/* ---- M-B.26 grace machinery (kernel/rcu/tree.c + tree_stall.h +
+ * tree_plugin.h; the order below is the baseline's definition order
+ * where the fragments call each other) ---- */
+
+#include "frag_stall_check_time.h"
+#include "frag_zero_stall_ticks.h"
+#include "frag_disable_urgency_upon_qs.h"
+#include "frag_blocked_readers_cgp.h"
+#include "frag_preempt_has_tasks.h"
+#include "frag_preempt_check_blocked.h"
+#include "frag_preempt_boost_start_gp.h"
+#include "frag_nocb_gp_cleanup_off.h"
+#include "frag_nocb_gp_get_off.h"
+#include "frag_rcu_qs.h"
+#include "frag_get_state_full.h"
+#include "frag_future_gp_cleanup.h"
+#include "frag_start_this_gp.h"
+#include "frag_accel_cbs.h"
+#include "frag_kthread_wake.h" /* before its first callers
+				* (accel_cbs_unlocked, note_gp_changes) */
+#include "frag_accel_cbs_unlocked.h"
+#include "frag_advance_cbs.h"
+#include "frag_sr_is_wait_head.h"
+#include "frag_sr_get_wait_head.h"
+#include "frag_sr_normal_gp_init.h"
+#include "frag_sr_normal_gp_cleanup.h"
+#include "frag_poll_seq_start.h"
+#include "frag_poll_seq_end.h"
+#include "frag_gp_slow_suppressed.h"
+#include "frag_gp_slow.h"
+#include "frag_init_new_rnp.h"
+#include "frag_cleanup_dead_rnp.h"
+#include "frag_rcu_gpnum_ovf.h"
+#include "frag_note_gp_core.h"
+#include "frag_strict_gp_check_qs.h"
+/* note_gp_changes, FROZEN, wrapped at the entry so the dump's
+ * g_note_gp column keeps counting calls IN (the stub's semantics):
+ * the object-like rename applies to the fragment's DEFINITION, and
+ * every later call site (frag_call_rcu_core, frag_check_quiescent)
+ * binds to the wrapper. */
+#define note_gp_changes gp_changes_frozen
+#include "frag_note_gp_changes.h"
+#undef note_gp_changes
+static void note_gp_changes(struct rcu_data *rdp)
+{
+	g_note_gp++;
+	gp_changes_frozen(rdp);
+}
+#include "frag_fqs_check_wake.h"
+#include "frag_report_rsp.h"
+#include "frag_report_rnp.h"
+#include "frag_report_rdp.h"
+#include "frag_check_quiescent.h"
+#include "frag_gp_init.h"
+#include "frag_gp_cleanup.h"
+
 #include "frag_rcutree_enqueue.h"
 #include "frag_call_rcu_core.h"
 #include "frag_call_rcu_common.h"
@@ -267,27 +721,99 @@ bool poll_state_synchronize_rcu_full(struct rcu_gp_seq *gsp);
 #define POOL 512
 static struct rcu_head pool[POOL];
 
-static void reset_scenario(void)
+static void zero_machines(void)
 {
-	memset(&g_rcu_data, 0, sizeof(g_rcu_data));
+	memset(&rcu_state, 0, sizeof(rcu_state));
+	memset(&rcu_data, 0, sizeof(rcu_data));
+	memset(g_rcu_cpus, 0, sizeof(g_rcu_cpus));
+	rcu_data.cpu = 0;
+	for (int c = 0; c < NUM_CPUS; c++)
+		g_rcu_cpus[c].cpu = c;
+	/* The rdp->mynode wiring is a STATIC constant here (single
+	 * node): the legacy static-zero premise never reads it except
+	 * through the kick GUARD — and the guard models POST-boot
+	 * call_rcu_core activity (a negative qlen_last_fqs_check can
+	 * only exist once the GP machinery has run), so its frozen
+	 * note_gp_changes leg must find a real node. Invisible to all
+	 * legacy O/K records (no other enqueue-slice path reads it). */
+	rcu_data.mynode = &rcu_state.node[0];
+	for (int c = 0; c < NUM_CPUS; c++)
+		g_rcu_cpus[c].mynode = &rcu_state.node[0];
 	memset(pool, 0, sizeof(pool));
 	g_warn_count = 0;
-	g_note_gp = g_accel_unlocked = g_fqs = g_invoke_core = g_nocb = 0;
+	g_note_gp = g_fqs = g_invoke_core = g_nocb = 0;
+	g_poll_new = g_sr_complete = g_sr_put = g_queue_work = 0;
+	g_exp_report = g_dump_blkd = 0;
 	g_caller_irqs = false;
-	g_rnp.gp_seq = 0;
-	g_rnp.cbovldmask = 0;
-	rcu_state.gp_seq = 0;
-	rcu_state.expedited_sequence = 0;
-	rcu_state.n_force_qs = 0;
+	g_this_cpu = 0;
 	qhimark = DEFAULT_RCU_QHIMARK;
+	qovld_calc = 0;
+	rcu_gp_slow_suppress = NULL;
+	seq_gpwrap_lag = ULONG_MAX / 4;
+	rcu_num_lvls = 1;
+	rcu_num_nodes = 1;
+	rcu_state.level[0] = &rcu_state.node[0];
+	rcu_state.node[0].blkd_tasks.next = &rcu_state.node[0].blkd_tasks;
+	rcu_state.node[0].blkd_tasks.prev = &rcu_state.node[0].blkd_tasks;
+	rcu_state.node[0].parent = NULL;
+	rcu_state.node[0].level = 0; /* root == leaf == node[0] */
+	rcu_state.node[0].grplo = 0;
+	rcu_state.node[0].grphi = NUM_CPUS - 1;
 }
+
+/* Legacy (enqueue-slice) scenario: the PRE-rcu_init static-zero
+ * premise (the cblist DISABLED, the machine inert). */
+static void reset_scenario(void)
+{
+	zero_machines();
+}
+
+/* GP scenario: the boot model (design rcu-grace-slice.md §5): the
+ * rcu_init/rcu_init_geometry/rcu_init_one outcome (single node,
+ * level[0], gp_seq/gp_seq_needed 0 by zero_machines — the pin's
+ * "Fix up the ->gp_seq counters" loop, tree.c:4715) plus the
+ * rcu_cpu_notify(CPU_STARTING) effect per online CPU:
+ * rnp->qsmaskinitnext |= rdp->grpmask; beenonline (rcu_set_cpu_state);
+ * mynode/grpmask (rcu_boot_init_percpu_data); and the rcu_cpu_onlining
+ * block (tree.c:4343-4349): gp_seq = rnp->gp_seq, gp_seq_needed =
+ * gp_seq, cpu_no_qs.b.norm = true, core_needs_qs = false,
+ * rcu_iw_gp_seq = gp_seq - 1. The cblist reaches ENABLED through the
+ * early-boot call_rcu branch's rcu_segcblist_init (tree.c:3195-3198,
+ * the init sets SEGCBLIST_ENABLED). */
+static void reset_scenario_gp(void)
+{
+	struct rcu_node *rnp = rcu_get_root();
+
+	zero_machines();
+	for (int c = 0; c < NUM_CPUS; c++) {
+		struct rcu_data *rdp = &g_rcu_cpus[c];
+
+		rdp->grpmask = 1UL << c;
+		rdp->mynode = rnp;
+		rdp->beenonline = true;
+		rdp->cpu_no_qs.b.norm = true;
+		rdp->core_needs_qs = false;
+		rdp->rcu_iw_gp_seq = rdp->gp_seq - 1;
+		rcu_segcblist_init(&rdp->cblist);
+		rnp->qsmaskinitnext |= rdp->grpmask;
+		rcu_state.ncpus++;
+		rcu_state.n_online_cpus++;
+	}
+	load_active0();
+}
+
+static bool g_gp_scenario;    /* the scenario is `# scenario-gp` */
+static bool g_machine_touched; /* a legacy scenario fired the kick guard */
 
 static void cb_a(struct rcu_head *h) { (void)h; }
 static void cb_b(struct rcu_head *h) { (void)h; }
 
-/* The list under test is g_rcu_data.cblist (E/I/U reach it through
- * the frozen call_rcu path; T/A/C/M/N/X address it directly). */
-static struct rcu_segcblist *lst(void) { return &g_rcu_data.cblist; }
+/* The list under test is the ACTIVE object's cblist with cpu 0
+ * active (the driver's per-op activate + post-op sync_back +
+ * activate(0) discipline; E/I/U reach it through the frozen call_rcu
+ * path, T/A/C/M/N/X address it directly — the corpus drives cpu 0's
+ * list, the enqueue slice's model). */
+static struct rcu_segcblist *lst(void) { return &rcu_data.cblist; }
 
 /* The segment boundaries along the chain (the same walk the Rust
  * interpreter performs): position 0 = the &head slot; k+1 = the
@@ -341,6 +867,37 @@ static void dump_state(int i, const char *op, int ret)
 	printf("\n");
 }
 
+/* The GP-machine state record (design rcu-grace-slice.md §6):
+ * rcu_state + node[0] + the per-cpu GP fields + the fail-loud
+ * seam counters. Emitted for every op of a GP scenario, and for
+ * every op at/after the kick guard fired in a legacy scenario. */
+static void dump_machine(void)
+{
+	struct rcu_node *rnp = rcu_get_root();
+
+	printf("P %llu %llu %llu %llu %llu %llu %d %d %d %llu %llu %llu",
+	       (unsigned long long)rcu_state.gp_seq,
+	       (unsigned long long)rnp->gp_seq,
+	       (unsigned long long)rnp->gp_seq_needed,
+	       (unsigned long long)rnp->qsmask,
+	       (unsigned long long)rnp->qsmaskinit,
+	       (unsigned long long)rnp->qsmaskinitnext,
+	       rnp->gp_tasks != NULL ? 1 : 0,
+	       (int)rcu_state.gp_flags, (int)rcu_state.gp_state,
+	       (unsigned long long)rcu_state.gp_seq_polled,
+	       (unsigned long long)rcu_state.expedited_sequence,
+	       (unsigned long long)rcu_state.gp_wake_seq);
+	for (int c = 0; c < NUM_CPUS; c++) /* the CANONICAL copies:
+		* the driver syncs the active object out before every
+		* dump */
+		printf(" %llu %llu %d %d",
+		       (unsigned long long)g_rcu_cpus[c].gp_seq,
+		       (unsigned long long)g_rcu_cpus[c].gp_seq_needed,
+		       g_rcu_cpus[c].core_needs_qs ? 1 : 0,
+		       (int)g_rcu_cpus[c].cpu_no_qs.s);
+	printf(" %d %d %d\n", g_fqs, g_poll_new, g_warn_count);
+}
+
 int main(int argc, char **argv)
 {
 	FILE *f;
@@ -360,22 +917,40 @@ int main(int argc, char **argv)
 		char op[16];
 		long long a = 0, bb = 0, c = 0;
 		int nf;
+		int prev_note;
 
 		line[strcspn(line, "\n")] = 0;
 		if (!line[0])
 			continue;
 		if (line[0] == '#') {
 			printf("%s\n", line);
-			if (strncmp(line, "# scenario", 10) == 0)
+			if (strncmp(line, "# scenario-gp", 13) == 0) {
+				reset_scenario_gp();
+				g_gp_scenario = true;
+			} else if (strncmp(line, "# scenario", 10) == 0) {
 				reset_scenario();
+				g_gp_scenario = false;
+			}
+			g_machine_touched = false;
 			op_i = 0;
 			continue;
 		}
 		nf = sscanf(line, "%15s %lld %lld %lld", op, &a, &bb, &c);
 		int ret = -1;
 
+		prev_note = g_note_gp;
+
+		/* Every op but Q runs with cpu 0 active (the acting
+		 * context: the enqueue-slice list owner AND the GP-
+		 * kthread model, design §4); Q activates its cpu.
+		 * The dump discipline: sync the active object back,
+		 * re-activate cpu 0, then dump (bounds() may walk
+		 * cpu 0's cblist). */
+		if (strcmp(op, "Q") != 0)
+			activate_cpu(0);
+
 		if (strcmp(op, "W") == 0) {
-			g_rcu_data.qlen_last_fqs_check = (long)a;
+			rcu_data.qlen_last_fqs_check = (long)a;
 		} else if (strcmp(op, "N") == 0) {
 			rcu_segcblist_init(lst());
 		} else if (strcmp(op, "X") == 0) {
@@ -389,39 +964,79 @@ int main(int argc, char **argv)
 		} else if (strcmp(op, "T") == 0) {
 			ret = rcu_segcblist_entrain(lst(), &pool[a]);
 		} else if (strcmp(op, "A") == 0) {
-			g_rnp.gp_seq = (unsigned long)a;
+			rcu_get_root()->gp_seq = (unsigned long)a;
 			rcu_state.expedited_sequence = (unsigned long)bb;
 			rcu_segcblist_advance(lst());
 		} else if (strcmp(op, "C") == 0) {
-			struct rcu_gp_seq gs;
+			if (nf >= 2) {
+				/* the enqueue-slice accelerate */
+				struct rcu_gp_seq gs;
 
-			gs.norm = (unsigned long)a;
-			gs.exp = (nf >= 3) ? (unsigned long)bb
-					   : RCU_GET_STATE_NOT_TRACKED;
-			ret = rcu_segcblist_accelerate(lst(), &gs);
+				gs.norm = (unsigned long)a;
+				gs.exp = (nf >= 3) ? (unsigned long)bb
+						   : RCU_GET_STATE_NOT_TRACKED;
+				ret = rcu_segcblist_accelerate(lst(), &gs);
+			} else {
+				/* the fqs-loop EXIT -> rcu_gp_cleanup */
+				int gfp = rcu_state.gp_flags;
+
+				ret = 0;
+				if (rcu_gp_in_progress() &&
+				    rcu_gp_fqs_check_wake(&gfp) &&
+				    !READ_ONCE(rcu_get_root()->qsmask) &&
+				    !rcu_preempt_blocked_readers_cgp(
+					    rcu_get_root())) {
+					rcu_gp_cleanup();
+					ret = 1;
+				}
+			}
 		} else if (strcmp(op, "M") == 0) {
 			struct rcu_segcblist t;
 
 			rcu_segcblist_init(&t);
 			rcu_segcblist_merge(&t, lst());
 			rcu_segcblist_merge(lst(), &t);
+		} else if (strcmp(op, "G") == 0) {
+			/* the GP-kthread reqwait wake (design §4): the
+			 * kthread model runs on cpu 0 (activated
+			 * above) */
+			ret = rcu_gp_init() ? 1 : 0;
+		} else if (strcmp(op, "Q") == 0) {
+			/* the tick + core quiescence leg (design §4) */
+			if (a < 0 || a >= NUM_CPUS) {
+				fprintf(stderr, "Q cpu out of range\n");
+				return 1;
+			}
+			activate_cpu((int)a);
+			rcu_qs();
+			rcu_check_quiescent_state(&rcu_data);
 		} else {
 			fprintf(stderr, "unknown op: %s\n", op);
 			return 1;
 		}
+		sync_back();
+		activate_cpu(0);
+		if (g_note_gp > prev_note)
+			g_machine_touched = true;
 		dump_state(op_i, op, ret);
+		if (g_gp_scenario || g_machine_touched)
+			dump_machine();
 		op_i++;
 	}
 	fclose(f);
-	if (g_nocb || g_invoke_core || g_fqs) {
-		fprintf(stderr, "BAD: nocb=%d invoke=%d fqs=%d\n", g_nocb,
-			g_invoke_core, g_fqs);
+	if (g_nocb || g_invoke_core) {
+		fprintf(stderr, "BAD: nocb=%d invoke=%d\n", g_nocb,
+			g_invoke_core);
 		return 3;
 	}
-	if (g_accel_unlocked != g_note_gp) {
-		fprintf(stderr, "BAD: accel %d != note_gp %d (gp_in_progress\n"
-			"must be FALSE at this phase)\n", g_accel_unlocked,
-			g_note_gp);
+	if (g_fqs || g_poll_new || g_sr_complete || g_sr_put ||
+	    g_queue_work || g_exp_report || g_dump_blkd ||
+	    rcu_state.gp_wake_seq) {
+		fprintf(stderr,
+			"BAD: out-of-slice seams fired: fqs=%d poll=%d sr=%d/%d wq=%d exp=%d blkd=%d wakeseq=%llu\n",
+			g_fqs, g_poll_new, g_sr_complete, g_sr_put,
+			g_queue_work, g_exp_report, g_dump_blkd,
+			(unsigned long long)rcu_state.gp_wake_seq);
 		return 3;
 	}
 	return 0;

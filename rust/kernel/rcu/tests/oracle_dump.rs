@@ -1,22 +1,34 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! M-B.21c — the Rust mirror of the C oracle's corpus replay
-//! (tools/oracle/rcu). Reads the generated concrete corpus (paths via
-//! FERRINUX_RCU_CORPUS / FERRINUX_RCU_DUMP), drives the rust/kernel/rcu
-//! mirror through the identical op sequence, and emits the identical
-//! O/K dump grammar. run.sh diffs the two dumps (×8 repeats).
+//! M-B.21c + M-B.26 — the Rust mirror of the C oracle's corpus
+//! replay (tools/oracle/rcu). Reads the generated concrete corpus
+//! (paths via FERRINUX_RCU_CORPUS / FERRINUX_RCU_DUMP), drives the
+//! rust/kernel/rcu mirror (SegCbList + the grace-period Machine)
+//! through the identical op sequence, and emits the identical O/K (+
+//! GP-scenario P) dump grammar. run.sh diffs the two dumps (×8
+//! repeats).
 //!
 //! The environment-model correspondences (the C harness's citations
-//! in oracle_main.c): this_cpu_ptr ≡ the injected RcuData; the irq
-//! state ≡ the per-op bool; the GP-poll state ≡ the A op's injected
-//! GpPollState; the kick guard count ≡ the mirror's own evaluation of
-//! the (identical) guard expression (the C's note_gp_changes stub
-//! counts guard entries); the WARN count ≡ the per-site-ONCE U-op
-//! model (consumed globally, reported per scenario — the C
-//! WARN_ON_ONCE static lives across scenarios while its counter is
-//! reset).
+//! in oracle_main.c): this_cpu_ptr ≡ the SELECTED RcuData (the C's
+//! active-object swap needs no copy model here — the ops pass the
+//! acting CPU's index); the irq state ≡ the per-op bool; the kick
+//! guard ≡ the machine's own evaluation of the (identical) guard
+//! expression with its REAL body (the note column ≡ the machine's
+//! note_gp_changes calls-in counter, the C harness's wrapper); the
+//! WARN count ≡ the per-callsite-ONCE model — the enqueue-slice
+//! sites (0-2) here, the GP sites (3+) on the machine, the flags
+//! living across scenarios while the count resets (the C's static
+//! lives, g_warn_count resets); the GP-kthread/SOFTIRQ/SCHEDULER
+//! seam ≡ the corpus ops themselves (G = the frozen rcu_gp_init
+//! under the design §4 cpu0-kthread model, Q = rcu_qs +
+//! rcu_check_quiescent_state on the op's cpu, bare C = the frozen
+//! fqs-loop exit gate + rcu_gp_cleanup), the fail-loud seam counters
+//! asserted zero at the end (the C's exit-3 checks).
 
 use core::ptr;
+use rcu::gp::Machine;
 use rcu::*;
+
+const NUM_CPUS: usize = 4; // the harness geometry (design §1)
 
 // The callback-identity model (the C dump's fnid column): same-binary
 // function identity via address casts — the whole point of the check.
@@ -64,27 +76,45 @@ impl Pool {
 }
 
 struct Runner {
-    rdp: RcuData,
+    /// The four CPUs' rdp (the C's per-cpu array; the enqueue-slice
+    /// corpus drives cpu 0's cblist — `lst()`).
+    rdp: [RcuData; NUM_CPUS],
+    /// The grace-period machine (rcu_state + the single node + the
+    /// seam counters + the GP warn sites).
+    gp: Machine,
     out: String,
     op_i: i64,
-    kick: i64,
     warn_total: i64,
-    /// Global per-site WARN_ON_ONCE flags (the C's static
-    /// `__warned_once` lives across scenarios; g_warn_count resets
-    /// per scenario). Sites: 0 = __call_rcu_common !func;
-    /// 1 = disable !empty; 2 = disable n_cbs.
+    /// Global per-site WARN_ON_ONCE flags for the ENQUEUE-SLICE
+    /// sites (the C's `__warned_once` statics live across scenarios;
+    /// g_warn_count resets per scenario). Sites: 0 =
+    /// __call_rcu_common !func; 1 = disable !empty; 2 = disable
+    /// n_cbs. (The GP sites live on the Machine — same lifecycle via
+    /// `Machine::reset_scenario`.)
     warned_sites: u32,
+    /// The scenario is `# scenario-gp` (P records after every op).
+    gp_scenario: bool,
+    /// A legacy scenario fired the kick guard (the note counter grew
+    /// — P records from then on).
+    machine_touched: bool,
 }
 
 impl Runner {
     fn new(out: &mut String) -> Self {
         Runner {
-            rdp: RcuData::zeroed(),
+            rdp: [
+                RcuData::zeroed(),
+                RcuData::zeroed(),
+                RcuData::zeroed(),
+                RcuData::zeroed(),
+            ],
+            gp: Machine::new(),
             out: core::mem::take(out),
             op_i: 0,
-            kick: 0,
             warn_total: 0,
             warned_sites: 0,
+            gp_scenario: false,
+            machine_touched: false,
         }
     }
 
@@ -93,6 +123,43 @@ impl Runner {
         if self.warned_sites & bit == 0 {
             self.warned_sites |= bit;
             self.warn_total += 1;
+        }
+    }
+
+    /// The total fired-site count (the C's single g_warn_count,
+    /// summed across the two flag sets).
+    fn warn_count(&self) -> i64 {
+        self.warn_total + self.gp.warn_count
+    }
+
+    /// The legacy (enqueue-slice) scenario reset: the static-zero
+    /// premise; mynode is the C harness's static constant wiring
+    /// (zero_machines) on every rdp.
+    fn reset_legacy(&mut self) {
+        self.gp.reset_scenario();
+        for r in self.rdp.iter_mut() {
+            *r = RcuData::zeroed();
+            r.mynode_is_root = true;
+        }
+    }
+
+    /// The GP scenario's BOOT model (design rcu-grace-slice.md §5;
+    /// the C harness's reset_scenario_gp): the node/state half via
+    /// Machine::boot_gp + the tree.c:4343-4349 + 3195-3198 rdp half
+    /// per online CPU. cblist.init runs on the FINAL placement
+    /// (the tails self-alias — the crate's no-move-after-init
+    /// contract).
+    fn reset_boot(&mut self) {
+        self.gp.reset_scenario();
+        self.gp.boot_gp(NUM_CPUS);
+        for (c, r) in self.rdp.iter_mut().enumerate() {
+            *r = RcuData::zeroed();
+            r.mynode_is_root = true;
+            r.grpmask = 1u64 << c;
+            r.beenonline = true;
+            r.cpu_no_qs_norm = true;
+            r.iw_gp_seq = r.gp_seq.wrapping_sub(1);
+            r.cblist.init();
         }
     }
 
@@ -126,7 +193,7 @@ impl Runner {
     }
 
     fn dump_state(&mut self, pool: &Pool, op: &str, ret: i64) {
-        let s = &self.rdp.cblist;
+        let s = &self.rdp[0].cblist;
         let b = self.bounds(pool, s);
         self.out.push_str(&format!(
             "O {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
@@ -145,8 +212,8 @@ impl Runner {
             s.gp_seq[1].norm,
             s.gp_seq[2].norm,
             ret,
-            self.kick,
-            self.warn_total,
+            self.gp.note_calls,
+            self.warn_count(),
         ));
         self.out.push('K');
         let mut p = s.head;
@@ -174,86 +241,174 @@ impl Runner {
         self.out.push('\n');
     }
 
+    /// The GP-machine state record (design rcu-grace-slice.md §6) —
+    /// byte-identical field order to oracle_main.c's dump_machine.
+    fn dump_machine(&mut self) {
+        let st = &self.gp.state;
+        let n = &self.gp.node;
+        self.out.push_str(&format!(
+            "P {} {} {} {} {} {} {} {} {} {} {} {}",
+            st.gp_seq,
+            n.gp_seq,
+            n.gp_seq_needed,
+            n.qsmask,
+            n.qsmaskinit,
+            n.qsmaskinitnext,
+            n.gp_tasks as i32,
+            st.gp_flags,
+            st.gp_state,
+            st.gp_seq_polled,
+            st.expedited_sequence,
+            st.gp_wake_seq,
+        ));
+        for r in self.rdp.iter() {
+            // union rcu_noqs.s = the norm byte | (exp byte << 8);
+            // exp is pinned 0 (no expedited GP at this phase).
+            let noqs = r.cpu_no_qs_norm as i32;
+            self.out.push_str(&format!(
+                " {} {} {} {}",
+                r.gp_seq, r.gp_seq_needed, r.core_needs_qs as i32, noqs,
+            ));
+        }
+        self.out.push_str(&format!(
+            " {} {} {}\n",
+            self.gp.seams.fqs,
+            self.gp.seams.poll_new,
+            self.warn_count(),
+        ));
+    }
+
     fn run_op(&mut self, pool: &mut Pool, op: &str, toks: &[i64]) {
         let a = toks.first().copied().unwrap_or(0);
         let b = toks.get(1).copied().unwrap_or(0);
+        let prev_note = self.gp.note_calls;
         let mut ret: i64 = -1;
         match op {
-            "W" => self.rdp.qlen_last_fqs_check = a,
-            "N" => self.rdp.cblist.init(),
+            "W" => self.rdp[0].qlen_last_fqs_check = a,
+            "N" => self.rdp[0].cblist.init(),
             "X" => {
                 // rcu_segcblist.c:257-263 WARN_ON_ONCE(!empty) +
                 // WARN_ON_ONCE(n_cbs) — evaluated PRE-disable (the
                 // diagnostics fire, the flag clear proceeds).
-                if !self.rdp.cblist.is_empty() {
+                if !self.rdp[0].cblist.is_empty() {
                     self.fire_site(1);
                 }
-                if self.rdp.cblist.n_cbs() != 0 {
+                if self.rdp[0].cblist.n_cbs() != 0 {
                     self.fire_site(2);
                 }
-                self.rdp.cblist.disable();
+                self.rdp[0].cblist.disable();
             }
             "E" | "I" => {
                 let irqs = op == "I";
                 let f = if a & 1 == 1 { cb_b } else { cb_a };
                 unsafe {
-                    call_rcu(&mut self.rdp, pool.ptr(a as usize), Some(f), irqs);
-                }
-                // The C's note_gp_changes stub fires exactly on the
-                // guard entry (post the irq/offline gates).
-                if !irqs
-                    && self.rdp.cblist.n_cbs()
-                        > self.rdp.qlen_last_fqs_check
-                            + DEFAULT_RCU_QHIMARK
-                {
-                    self.kick += 1;
+                    call_rcu(
+                        &mut self.rdp[0],
+                        pool.ptr(a as usize),
+                        Some(f),
+                        irqs,
+                        &mut self.gp,
+                    );
                 }
             }
             "U" => {
                 unsafe {
                     call_rcu(
-                        &mut self.rdp,
+                        &mut self.rdp[0],
                         pool.ptr(a as usize),
                         None,
                         false,
+                        &mut self.gp,
                     );
                 }
                 // tree.c:3163 WARN_ON_ONCE(!func).
                 self.fire_site(0);
             }
             "T" => {
-                ret = unsafe {
-                    self.rdp.cblist.entrain(pool.ptr(a as usize))
-                } as i64;
+                ret = unsafe { self.rdp[0].cblist.entrain(pool.ptr(a as usize)) } as i64;
             }
             "A" => {
-                let gp = GpPollState {
-                    root_gp_seq: a as u64,
-                    expedited_sequence: b as u64,
+                self.gp.node.gp_seq = a as u64;
+                self.gp.state.expedited_sequence = b as u64;
+                let poll = GpPollState {
+                    root_gp_seq: self.gp.node.gp_seq,
+                    expedited_sequence: self.gp.state.expedited_sequence,
                 };
-                self.rdp.cblist.advance(&gp);
+                self.rdp[0].cblist.advance(&poll);
             }
             "C" => {
-                let gs = RcuGpSeq {
-                    norm: a as u64,
-                    exp: if toks.len() >= 2 {
-                        b as u64
+                if !toks.is_empty() {
+                    // nf >= 2 (the C harness counts the op token in
+                    // sscanf's return): the enqueue-slice accelerate.
+                    let gs = RcuGpSeq {
+                        norm: a as u64,
+                        exp: if toks.len() >= 2 {
+                            b as u64
+                        } else {
+                            RCU_GET_STATE_NOT_TRACKED
+                        },
+                    };
+                    ret = self.rdp[0].cblist.accelerate(&gs) as i64;
+                } else {
+                    // The fqs-loop EXIT gate (the C harness's bare-C
+                    // branch, oracle_main.c): the frozen
+                    // rcu_gp_fqs_check_wake + the completion clauses
+                    // -> rcu_gp_cleanup.
+                    let mut gfp = self.gp.state.gp_flags;
+                    if self.gp.gp_in_progress()
+                        && self.gp.gp_fqs_check_wake(&mut gfp)
+                        && self.gp.node.qsmask == 0
+                        && !self.gp.preempt_blocked_readers_cgp()
+                    {
+                        self.gp.gp_cleanup(&mut self.rdp[0]);
+                        ret = 1;
                     } else {
-                        RCU_GET_STATE_NOT_TRACKED
-                    },
-                };
-                ret = self.rdp.cblist.accelerate(&gs) as i64;
+                        ret = 0;
+                    }
+                }
             }
             "M" => {
                 let mut t = SegCbList::zeroed();
                 t.init();
-                t.merge(&mut self.rdp.cblist);
-                self.rdp.cblist.merge(&mut t);
+                t.merge(&mut self.rdp[0].cblist);
+                self.rdp[0].cblist.merge(&mut t);
+            }
+            "G" => {
+                ret = self.gp.gp_init(&mut self.rdp[0]) as i64;
+            }
+            "Q" => {
+                let cpu = a as usize;
+                assert!(cpu < NUM_CPUS, "Q cpu out of range");
+                // The tick + core quiescence leg (design §4): the
+                // frozen rcu_qs + rcu_check_quiescent_state pair on
+                // the OP'S cpu.
+                self.gp.rcu_qs(&mut self.rdp[cpu]);
+                self.gp.check_quiescent_state(&mut self.rdp[cpu]);
             }
             other => panic!("unknown op {other}"),
         }
+        if self.gp.note_calls > prev_note {
+            self.machine_touched = true;
+        }
         self.dump_state(pool, op, ret);
+        if self.gp_scenario || self.machine_touched {
+            self.dump_machine();
+        }
         self.op_i += 1;
+    }
+
+    /// The C harness's exit-3 fail-loud checks (run.sh inherits the
+    /// nonzero exit).
+    fn assert_seams_quiet(&self) {
+        let s = &self.gp.seams;
+        assert_eq!(s.fqs, 0, "rcu_force_quiescent_state seam fired");
+        assert_eq!(s.poll_new, 0, "start_poll_synchronize_rcu fired");
+        assert_eq!(s.invoke_core, 0, "invoke_rcu_core fired");
+        assert_eq!(s.dump_blkd, 0, "dump_blkd_tasks fired");
+        assert_eq!(
+            self.gp.state.gp_wake_seq, 0,
+            "gp_wake_seq moved (no kthread exists to wake)"
+        );
     }
 
     fn finish(self, out: &mut String) {
@@ -266,13 +421,14 @@ fn scenario_corpus_differential_dump() {
     let corpus_path = match std::env::var("FERRINUX_RCU_CORPUS") {
         Ok(p) => p,
         Err(_) => {
-            eprintln!("FERRINUX_RCU_CORPUS unset — skipping (run via \
-                       tools/oracle/rcu/run.sh)");
+            eprintln!(
+                "FERRINUX_RCU_CORPUS unset — skipping (run via \
+                       tools/oracle/rcu/run.sh)"
+            );
             return;
         }
     };
-    let dump_path = std::env::var("FERRINUX_RCU_DUMP")
-        .expect("FERRINUX_RCU_DUMP");
+    let dump_path = std::env::var("FERRINUX_RCU_DUMP").expect("FERRINUX_RCU_DUMP");
     let corpus = std::fs::read_to_string(&corpus_path).unwrap();
 
     let mut pool = Pool::new();
@@ -286,12 +442,16 @@ fn scenario_corpus_differential_dump() {
         if line.starts_with('#') {
             runner.out.push_str(line);
             runner.out.push('\n');
-            if line.starts_with("# scenario") {
-                runner.rdp = RcuData::zeroed();
-                pool.reset();
-                runner.warn_total = 0;
-                runner.kick = 0;
+            if line.starts_with("# scenario-gp") {
+                runner.gp_scenario = true;
+                runner.reset_boot();
+            } else if line.starts_with("# scenario") {
+                runner.gp_scenario = false;
+                runner.reset_legacy();
             }
+            runner.machine_touched = false;
+            pool.reset();
+            runner.warn_total = 0;
             runner.op_i = 0;
             continue;
         }
@@ -300,6 +460,7 @@ fn scenario_corpus_differential_dump() {
         let toks: Vec<i64> = it.map(|t| t.parse().unwrap()).collect();
         runner.run_op(&mut pool, &op, &toks);
     }
+    runner.assert_seams_quiet();
     runner.finish(&mut out);
     std::fs::write(&dump_path, out).unwrap();
 }

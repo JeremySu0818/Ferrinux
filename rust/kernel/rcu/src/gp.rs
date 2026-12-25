@@ -1,0 +1,1142 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! M-B.26 — the grace-period MACHINE: the Ferrinux in-tree Rust
+//! mirror of the baseline RCU grace-period machinery
+//! (kernel/rcu/tree.c rcu_gp_init/rcu_gp_cleanup/the report_qs trio/
+//! note_gp_changes/__note_gp_changes/rcu_advance_cbs/
+//! rcu_accelerate_cbs(_unlocked)/rcu_start_this_gp/
+//! rcu_future_gp_cleanup/rcu_gpnum_ovf + kernel/rcu/rcu.h
+//! rcu_seq_start/end/endval/started/completed_gp/new_gp + the
+//! tree_stall.h record_gp_stall_check_time/zero_cpu_stall_ticks +
+//! the CONFIG_PREEMPT_RCU tree_plugin.h helpers over the
+//! always-empty blkd_tasks + the tree_nocb.h #else stubs). The C
+//! counterparts are the frozen fragments of tools/oracle/rcu
+//! (out/frag_gp_init.h & friends); the oracle corpus
+//! (out/corpus-gp.txt) drives BOTH sides and run.sh diffs the byte
+//! dumps. Design: docs/design/rcu-grace-slice.md.
+//!
+//! Reference-config model (identical to the C harness's fragment
+//! selection, all verified against the reference .config):
+//! CONFIG_TREE_RCU=y; CONFIG_PREEMPT_RCU=y with the static EMPTY
+//! blkd_tasks list (no task ever blocks inside a read-side crit sect
+//! until the reader increment, design §7 G-2/G-3:
+//! rcu_preempt_has_tasks/blocked_readers_cgp run real code over the
+//! empty list); !CONFIG_RCU_NOCB_CPU (the rcu_nocb_gp_get/cleanup
+//! #else stubs: NULL in / void); !CONFIG_HOTPLUG_CPU ⇒
+//! rcu_cleanup_dead_rnp's first early return; CONFIG_RCU_STALL_
+//! COMMON=y (record_gp_stall_check_time/zero_cpu_stall_ticks real,
+//! jiffies a CONSTANT 0 env); CONFIG_RCU_EXPERT unset (gp_slow's
+//! delay params 0); CONFIG_RCU_STRICT_GRACE_PERIOD unset;
+//! CONFIG_PROVE_RCU unset; CONFIG_RCU_LAZY unset.
+//!
+//! The single-node geometry (design §5): 4 possible CPUs under
+//! FANOUT 64 ⇒ rcu_num_lvls 1, rcu_num_nodes 1 — the root IS the
+//! leaf IS node[0]. Every tree walk (`for (rnp = rnp_start; ...;
+//! rnp = rnp->parent)`) runs exactly one iteration and exits at the
+//! `!rnp->parent` leg; the mirror keeps those legs VISIBLE (the
+//! break/return points match the C line-for-line) rather than
+//! flattening them away.
+//!
+//! Environment seams (each one the C harness models identically,
+//! citations there): `jiffies ≡ 0`; `rcu_jiffies_till_stall_check()
+//! ≡ 21` (lands only in jiffies_stall/jiffies_resched);
+//! `rcu_state.gp_kthread ≡ NULL` (the payload has no kthreads —
+//! rcu_gp_kthread_wake's real body early-returns at the `!t` clause,
+//! gp_wake_seq stays 0 and the P record asserts it); the
+//! synchronize_rcu-normal pool srs_next EMPTY with srs_wait_tail
+//! NULL (no sr users at this phase: rcu_sr_normal_gp_init takes its
+//! first early return, rcu_sr_normal_gp_cleanup its first); no
+//! expedited GP (expedited_sequence only ever read); the poll_
+//! gp_seq_start/end lockdep legs skip (rcu_scheduler_active ≡
+//! INACTIVE); kstat_softirqs_cpu ≡ 0; the rcu_force_quiescent_state
+//! / start_poll_synchronize_rcu / invoke_rcu_core / dump_blkd_tasks
+//! OUT-OF-SLICE seams are the fail-loud counters ([`SeamCounters`]
+//! — the C harness exits BAD if any is nonzero, and run.sh
+//! propagates that; the remaining C-side stub counters (nocb,
+//! sr-complete/put, queue_work, exp-report) have NO call site in
+//! this mirror — their code paths are the pinned early returns).
+//!
+//! # Concurrency
+//! The baseline machinery is protected by the rnp lock hierarchy +
+//! the gp_seq data races; the mirror is single-threaded per Machine
+//! (the oracle model). The orderings that ARE modeled: the two
+//! smp_mb pairs of poll_state_synchronize_rcu_full (GpPollState),
+//! get_state_synchronize_rcu_full's leading mb, the seq_start/end
+//! mbs, the rcu_qs barrier and the cleanup root-node mb.
+
+use crate::{
+    rcu_seq_ctr, rcu_seq_snap, rcu_seq_state, GpPollState, RcuData, RcuGpSeq,
+    DEFAULT_MAX_RCU_BLIMIT, DEFAULT_RCU_QHIMARK, RCU_SEQ_STATE_MASK,
+};
+use core::sync::atomic::{fence, Ordering};
+
+/// `RCU_GP_FLAG_INIT` (kernel/rcu/tree.h:445) — a new GP needs to be
+/// initiated.
+pub const RCU_GP_FLAG_INIT: i32 = 0x1;
+/// `RCU_GP_FLAG_FQS` (:446) — force-quiescent-state scan needed.
+pub const RCU_GP_FLAG_FQS: i32 = 0x2;
+/// `RCU_GP_FLAG_OVLD` (:447) — callback-offload (overload) flag.
+pub const RCU_GP_FLAG_OVLD: i32 = 0x4;
+
+/// `RCU_GP_IDLE` (kernel/rcu/tree.h:449-458, the gp_state vocabulary).
+pub const RCU_GP_IDLE: i32 = 0;
+/// `RCU_GP_ONOFF` (:452) — the hotplug-scan state.
+pub const RCU_GP_ONOFF: i32 = 3;
+/// `RCU_GP_INIT` (:453) — the QS-mask-init state.
+pub const RCU_GP_INIT: i32 = 4;
+
+/// `ULONG_CMP_LT` (include/linux/minmax.h): the wrapping signed
+/// difference test the baseline's gp_seq arithmetic relies on.
+pub fn ULONG_CMP_LT(a: u64, b: u64) -> bool {
+    (a.wrapping_sub(b) as i64) < 0
+}
+
+/// `ULONG_CMP_GE` (minmax.h).
+pub fn ULONG_CMP_GE(a: u64, b: u64) -> bool {
+    (a.wrapping_sub(b) as i64) >= 0
+}
+
+/// `rcu_seq_started` (kernel/rcu/rcu.h:154-157): `ULONG_CMP_LT((s -
+/// 1) & ~RCU_SEQ_STATE_MASK, READ_ONCE(*sp))`.
+pub fn rcu_seq_started(sp: u64, s: u64) -> bool {
+    ULONG_CMP_LT((s.wrapping_sub(1)) & !RCU_SEQ_STATE_MASK, sp)
+}
+
+/// `rcu_seq_completed_gp` (kernel/rcu/rcu.h:192-195): `ULONG_CMP_LT(
+/// old, new & ~RCU_SEQ_STATE_MASK)`.
+pub fn rcu_seq_completed_gp(old: u64, new: u64) -> bool {
+    ULONG_CMP_LT(old, new & !RCU_SEQ_STATE_MASK)
+}
+
+/// `rcu_seq_new_gp` (kernel/rcu/rcu.h:200-204): `ULONG_CMP_LT((old +
+/// RCU_SEQ_STATE_MASK) & ~RCU_SEQ_STATE_MASK, new)`.
+pub fn rcu_seq_new_gp(old: u64, new: u64) -> bool {
+    ULONG_CMP_LT((old + RCU_SEQ_STATE_MASK) & !RCU_SEQ_STATE_MASK, new)
+}
+
+/// `struct rcu_node` (kernel/rcu/tree.h:38-99) — the fields the
+/// frozen grace-period fragments name. `blkd_tasks` is the static
+/// EMPTY list (PREEMPT_RCU readers are the reader increment, design
+/// §7 G-2/G-3): has_tasks ≡ false and gp_tasks ≡ NULL forever at
+/// this phase, modeled as the boolean with its pinned value.
+/// `parent` ≡ None: the single-node geometry (design §5).
+#[derive(Clone)]
+pub struct RcuNode {
+    /// `gp_seq` (tree.h:46).
+    pub gp_seq: u64,
+    /// `gp_seq_needed` (tree.h:47).
+    pub gp_seq_needed: u64,
+    /// `completedqs` (tree.h:48).
+    pub completedqs: u64,
+    /// `qsmask` (tree.h:49-54): the per-CPU bits still owed.
+    pub qsmask: u64,
+    /// `rcu_gp_init_mask` (tree.h:55): offline-QS mask from
+    /// rcu_gp_init.
+    pub rcu_gp_init_mask: u64,
+    /// `qsmaskinit` (tree.h:56-59).
+    pub qsmaskinit: u64,
+    /// `qsmaskinitnext` (tree.h:60).
+    pub qsmaskinitnext: u64,
+    /// `cbovldmask` (tree.h:73) — always 0 (check_cb_ovld's
+    /// qovld_calc <= 0 early return never raises it).
+    pub cbovldmask: u64,
+    /// `grpmask` (tree.h:75-76): this node's bit in its parent's
+    /// qsmask. 0 in the single-node geometry (its only readers are
+    /// the parent-walk legs, which exit before use).
+    pub grpmask: u64,
+    /// `level` (tree.h:80): 0 = root == leaf (rcu_is_leaf_node:
+    /// `level == rcu_num_lvls - 1` ≡ `level == 0`).
+    pub level: u8,
+    /// `wait_blkd_tasks` (tree.h:81-84).
+    pub wait_blkd_tasks: bool,
+    /// `gp_tasks != NULL` (tree.h:90-93) — false forever at this
+    /// phase (empty blkd_tasks); the P record's `gptasks` column.
+    pub gp_tasks: bool,
+}
+
+impl RcuNode {
+    pub const fn zeroed() -> Self {
+        Self {
+            gp_seq: 0,
+            gp_seq_needed: 0,
+            completedqs: 0,
+            qsmask: 0,
+            rcu_gp_init_mask: 0,
+            qsmaskinit: 0,
+            qsmaskinitnext: 0,
+            cbovldmask: 0,
+            grpmask: 0,
+            level: 0,
+            wait_blkd_tasks: false,
+            gp_tasks: false,
+        }
+    }
+}
+
+/// `struct rcu_state` (kernel/rcu/tree.h:356-427) — the GP
+/// bookkeeping the frozen fragments write. `gp_kthread` is modeled
+/// by the `gp_kthread_exists` boolean (false: the payload has no
+/// kthreads); the node[1]/level[2] array lives on [`Machine`] (Rust
+/// ownership — the C's `rcu_state.node[0]` == the leaf == the root).
+#[derive(Clone)]
+pub struct RcuState {
+    /// `ncpus` (tree.h:360).
+    pub ncpus: i32,
+    /// `n_online_cpus` (tree.h:361).
+    pub n_online_cpus: i32,
+    /// `gp_seq` (tree.h:365) — the GLOBAL grace-period counter
+    /// (rcu_gp_in_progress, get_state_synchronize_rcu_full, the
+    /// polled API).
+    pub gp_seq: u64,
+    /// `gp_max` (tree.h:366).
+    pub gp_max: u64,
+    /// `gp_kthread` (tree.h:368) modeled as an existence bit — false
+    /// (no kthreads at this phase).
+    pub gp_kthread_exists: bool,
+    /// `gp_flags` (tree.h:371, `short`).
+    pub gp_flags: i32,
+    /// `gp_state` (tree.h:372, `short`).
+    pub gp_state: i32,
+    /// `gp_wake_time` (tree.h:373).
+    pub gp_wake_time: u64,
+    /// `gp_wake_seq` (tree.h:374) — stays 0 (no kthread to wake; the
+    /// P record asserts this column).
+    pub gp_wake_seq: u64,
+    /// `gp_seq_polled` (tree.h:375) — the polled-API counter.
+    pub gp_seq_polled: u64,
+    /// `gp_seq_polled_snap` (tree.h:376).
+    pub gp_seq_polled_snap: u64,
+    /// `gp_seq_polled_exp_snap` (tree.h:377).
+    pub gp_seq_polled_exp_snap: u64,
+    /// `expedited_sequence` (tree.h:383) — poll_full's second half.
+    pub expedited_sequence: u64,
+    /// `n_force_qs` (tree.h:395) — the call_rcu_core kick snapshot
+    /// source.
+    pub n_force_qs: u64,
+    /// `gp_start` (tree.h:396).
+    pub gp_start: u64,
+    /// `gp_end` (tree.h:398).
+    pub gp_end: u64,
+    /// `gp_activity` (tree.h:399).
+    pub gp_activity: u64,
+    /// `gp_req_activity` (tree.h:401).
+    pub gp_req_activity: u64,
+    /// `jiffies_stall` (tree.h:403).
+    pub jiffies_stall: u64,
+    /// `nr_fqs_jiffies_stall` (tree.h:405).
+    pub nr_fqs_jiffies_stall: i32,
+    /// `jiffies_resched` (tree.h:409).
+    pub jiffies_resched: u64,
+    /// `n_force_qs_gpstart` (tree.h:410).
+    pub n_force_qs_gpstart: u64,
+}
+
+impl RcuState {
+    pub const fn zeroed() -> Self {
+        Self {
+            ncpus: 0,
+            n_online_cpus: 0,
+            gp_seq: 0,
+            gp_max: 0,
+            gp_kthread_exists: false,
+            gp_flags: 0,
+            gp_state: RCU_GP_IDLE,
+            gp_wake_time: 0,
+            gp_wake_seq: 0,
+            gp_seq_polled: 0,
+            gp_seq_polled_snap: 0,
+            gp_seq_polled_exp_snap: 0,
+            expedited_sequence: 0,
+            n_force_qs: 0,
+            gp_start: 0,
+            gp_end: 0,
+            gp_activity: 0,
+            gp_req_activity: 0,
+            jiffies_stall: 0,
+            nr_fqs_jiffies_stall: 0,
+            jiffies_resched: 0,
+            n_force_qs_gpstart: 0,
+        }
+    }
+}
+
+/// The out-of-slice seam counters (the C harness's fail-loud set,
+/// oracle_main.c header): each names a subsystem OUTSIDE this
+/// increment (the dynticks FQS forcing scan, the polled-GP starter,
+/// the rcu_core softirq raise, tree_stall diagnostics). The corpus
+/// never fires one; a nonzero counter is a BUG on both sides (C
+/// exit 3; the Rust interpreter asserts).
+#[derive(Clone, Copy, Default)]
+pub struct SeamCounters {
+    /// `rcu_force_quiescent_state` (the FQS forcing slice).
+    pub fqs: i64,
+    /// `start_poll_synchronize_rcu` (unreachable with an empty sr
+    /// pool).
+    pub poll_new: i64,
+    /// `invoke_rcu_core` (the rcu_core softirq raise).
+    pub invoke_core: i64,
+    /// `dump_blkd_tasks` (tree_stall diagnostics — unreachable with
+    /// the empty blkd list).
+    pub dump_blkd: i64,
+}
+
+impl SeamCounters {
+    /// The all-quiet constant (const-constructible —
+    /// [`Machine::new`] is `const` for the payload's env globals).
+    pub const ZERO: Self = Self {
+        fqs: 0,
+        poll_new: 0,
+        invoke_core: 0,
+        dump_blkd: 0,
+    };
+}
+
+/// The WARN_ON_ONCE model: per-CALLSITE ONCE flags (the C's
+/// `static bool` lives at each callsite) + the fired-site count.
+/// Sites 0-2 are the enqueue-slice sites (the oracle interpreter);
+/// the GP sites start here — one per frozen callsite, mirroring the
+/// C's per-callsite statics exactly (e.g. `rcu_seq_end` is INLINED
+/// at three callsites → three distinct sites).
+pub const WARN_SITE_GP_INIT_INPROGRESS: u32 = 3;
+/// `rcu_report_qs_rsp`'s `WARN_ON_ONCE(!rcu_gp_in_progress())`.
+pub const WARN_SITE_RSP_NOTINPROGRESS: u32 = 4;
+/// `rcu_gp_cleanup`'s `WARN_ON_ONCE(rnp->qsmask)` (tree.c:2234).
+pub const WARN_SITE_CLEANUP_QSMASK: u32 = 5;
+/// `rcu_report_qs_rdp`'s `WARN_ON_ONCE(rcu_accelerate_cbs(...))`.
+pub const WARN_SITE_RDP_ACCEL: u32 = 6;
+/// `rcu_seq_start`'s callsite in rcu_gp_init (the state.gp_seq
+/// leg).
+pub const WARN_SITE_SEQ_START_GPINIT: u32 = 7;
+/// `rcu_seq_start`'s callsite in rcu_poll_gp_seq_start.
+pub const WARN_SITE_SEQ_START_POLL: u32 = 8;
+/// `rcu_seq_end`'s callsite on rcu_gp_cleanup's new_gp_seq local.
+pub const WARN_SITE_SEQ_END_LOCAL: u32 = 9;
+/// `rcu_seq_end`'s callsite on rcu_state.gp_seq (gp_cleanup).
+pub const WARN_SITE_SEQ_END_STATE: u32 = 10;
+/// `rcu_seq_end`'s callsite in rcu_poll_gp_seq_end.
+pub const WARN_SITE_SEQ_END_POLL: u32 = 11;
+/// `rcu_preempt_check_blocked_tasks`'s `WARN_ON_ONCE(rnp->qsmask)`
+/// (tree_plugin.h:826).
+pub const WARN_SITE_CHECKBLK_QSMASK: u32 = 12;
+
+/// The grace-period machine: `rcu_state` + the single `rcu_node` +
+/// the environment constants + the seam counters. The per-CPU GP
+/// fields live on [`RcuData`] (crate root) exactly as in the C's
+/// `struct rcu_data`; the frozen functions that touch `rcu_state`
+/// AND an `rcu_data` take both — the C's implicit globals become
+/// explicit parameters here (the recorded injection convention of
+/// `GpPollState`).
+pub struct Machine {
+    /// `rcu_state`.
+    pub state: RcuState,
+    /// The single-node tree (root == leaf == `rcu_state.node[0]`,
+    /// `rcu_state.level[0]`); design §5.
+    pub node: RcuNode,
+    /// `qhimark` (tree.c:422, default `DEFAULT_RCU_QHIMARK`).
+    pub qhimark: i64,
+    /// `seq_gpwrap_lag` (tree.c:777 default `ULONG_MAX / 4`; the
+    /// module-param write path never exercised).
+    pub seq_gpwrap_lag: u64,
+    /// `rcu_num_nodes` (1 in this geometry — rcu_gp_slow's modulus).
+    pub rcu_num_nodes: i64,
+    /// The fail-loud seams.
+    pub seams: SeamCounters,
+    /// The `note_gp_changes` CALLS-IN counter (the dump's note
+    /// column — the C harness's entry wrapper, oracle_main.c).
+    pub note_calls: i64,
+    /// The WARN_ON_ONCE model.
+    pub warned_sites: u32,
+    /// `g_warn_count`: the number of sites fired (reset per
+    /// scenario; the flags themselves live across scenarios exactly
+    /// as the C's `static bool` do — the interpreter owns that
+    /// split and reads these fields).
+    pub warn_count: i64,
+}
+
+/// `jiffies` — the env constant (the C harness's constant-0 jiffies:
+/// the stall recorders run real bookkeeping but no stall can age).
+const JIFFIES: u64 = 0;
+/// `rcu_jiffies_till_stall_check()` — the env constant.
+const TILL_STALL: u64 = 21;
+/// `PER_RCU_NODE_PERIOD` (tree.c:213).
+const PER_RCU_NODE_PERIOD: i64 = 3;
+
+/// `rcu_seq_start` (kernel/rcu/rcu.h:103-108) — pure form: the
+/// callsite supplies the WARN site id (the C's ONCE flag is a
+/// per-callsite static). Returns whether the WARN fired.
+fn seq_start(sp: &mut u64) -> bool {
+    *sp = sp.wrapping_add(1);
+    fence(Ordering::SeqCst); // :106 smp_mb
+    rcu_seq_state(*sp) != 1
+}
+
+/// `rcu_seq_endval` (kernel/rcu/rcu.h:111-114).
+fn seq_endval(sp: u64) -> u64 {
+    (sp | RCU_SEQ_STATE_MASK).wrapping_add(1)
+}
+
+/// `rcu_seq_end` (kernel/rcu/rcu.h:117-122) — pure form; returns
+/// whether the WARN fired.
+fn seq_end(sp: &mut u64) -> bool {
+    fence(Ordering::SeqCst); // :119 smp_mb
+    let warn = rcu_seq_state(*sp) == 0;
+    *sp = seq_endval(*sp);
+    warn
+}
+
+impl Machine {
+    /// A freshly reset machine (the legacy static-zero premise —
+    /// [`Machine::boot_gp`] layers the CPU_STARTING effects on top).
+    pub const fn new() -> Self {
+        Self {
+            state: RcuState::zeroed(),
+            node: RcuNode::zeroed(),
+            qhimark: DEFAULT_RCU_QHIMARK,
+            seq_gpwrap_lag: u64::MAX / 4,
+            rcu_num_nodes: 1,
+            seams: SeamCounters::ZERO,
+            note_calls: 0,
+            warned_sites: 0,
+            warn_count: 0,
+        }
+    }
+
+    /// The boot model (design §5): the rcu_cpu_starting
+    /// (CPU_STARTING) effect per online CPU — the node/state half
+    /// (`rnp->qsmaskinitnext |= rdp->grpmask`, ncpus/n_online_cpus);
+    /// the rdp half (grpmask, mynode, beenonline, cpu_no_qs.b.norm =
+    /// true, core_needs_qs = false, iw_gp_seq = gp_seq - 1 per
+    /// tree.c:4343-4349 + the ENABLED cblist via rcu_segcblist_init
+    /// per tree.c:3195-3198) is driven by the CALLER (the RcuData
+    /// lives outside the machine, as it lives in the per-cpu array).
+    pub fn boot_gp(&mut self, cpus_possible: usize) {
+        for c in 0..cpus_possible {
+            self.node.qsmaskinitnext |= 1u64 << c;
+            self.state.ncpus += 1;
+            self.state.n_online_cpus += 1;
+        }
+    }
+
+    /// Per-scenario reset (the oracle grammar's `# scenario` line):
+    /// zero the whole machine EXCEPT `warned_sites` — the C's
+    /// WARN_ON_ONCE statics live across scenarios while
+    /// `g_warn_count` resets (the harness's dump-state contract).
+    pub fn reset_scenario(&mut self) {
+        self.state = RcuState::zeroed();
+        self.node = RcuNode::zeroed();
+        self.qhimark = DEFAULT_RCU_QHIMARK;
+        self.seq_gpwrap_lag = u64::MAX / 4;
+        self.rcu_num_nodes = 1;
+        self.seams = SeamCounters::default();
+        self.note_calls = 0;
+        self.warn_count = 0;
+    }
+
+    /// Per-WARN_ON_ONCE-site ONCE firing (the C's static-bool-per-
+    /// callsite + g_warn_count++).
+    fn warn_once(&mut self, site: u32) {
+        let bit = 1u32 << site;
+        if self.warned_sites & bit == 0 {
+            self.warned_sites |= bit;
+            self.warn_count += 1;
+        }
+    }
+
+    /// `rcu_gp_in_progress` (tree.c:220-223):
+    /// `rcu_seq_state(rcu_seq_current(&rcu_state.gp_seq))`.
+    pub fn gp_in_progress(&self) -> bool {
+        rcu_seq_state(self.state.gp_seq) != 0
+    }
+
+    /// `get_state_synchronize_rcu_full` (tree.c:3488-3502):
+    /// `smp_mb()` then `gsp->norm = rcu_seq_snap(&rcu_state.gp_seq)`
+    /// + `gsp->exp = rcu_seq_snap(&rcu_state.expedited_sequence)`.
+    fn get_state_full(&self) -> RcuGpSeq {
+        // "Any prior manipulation of RCU-protected data must happen
+        // before the loads" (:3490-3492) — the :3496 smp_mb:
+        fence(Ordering::SeqCst);
+        RcuGpSeq {
+            norm: rcu_seq_snap(self.state.gp_seq),
+            exp: rcu_seq_snap(self.state.expedited_sequence),
+        }
+    }
+
+    /// The READ half of `poll_state_synchronize_rcu_full`
+    /// (tree.c:3667-3675 → the unordered core :3620-3629): the
+    /// ROOT node's gp_seq + expedited_sequence. This is what the
+    /// cblist `advance` consumes — the [`GpPollState`] seam of the
+    /// prior slice, now BUILT by the machine instead of injected
+    /// (the `advance(&GpPollState)` signature unchanged).
+    fn poll_state(&self) -> GpPollState {
+        fence(Ordering::SeqCst); // :3668's smp_mb (order against
+                                 // root rcu_node GP cleanup); the
+                                 // unordered test + the trailing mb
+                                 // stay inside GpPollState::poll_full
+        GpPollState {
+            root_gp_seq: self.node.gp_seq,
+            expedited_sequence: self.state.expedited_sequence,
+        }
+    }
+
+    /// `rcu_gp_kthread_wake` (tree.c:1115-1125): `t =
+    /// READ_ONCE(rcu_state.gp_kthread)` — NULL in this model (no
+    /// kthreads), so the `|| !t` clause returns; the calling context
+    /// is never the kthread either (the `current == t` clause). The
+    /// wake bookkeeping stays VISIBLE (dead only while
+    /// `gp_kthread_exists == false`).
+    fn kthread_wake(&mut self) {
+        if self.state.gp_flags == 0 || !self.state.gp_kthread_exists {
+            return;
+        }
+        self.state.gp_wake_time = JIFFIES;
+        self.state.gp_wake_seq = self.state.gp_seq;
+        // swake_up_one(&rcu_state.gp_wq) — no waiters exist.
+    }
+
+    /// `rcu_sr_normal_gp_init` (tree.c:1773-1803): `first =
+    /// READ_ONCE(rcu_state.srs_next.first)` — the pool is EMPTY (no
+    /// synchronize_rcu-normal users at this phase), so the `!first`
+    /// early return hands back `start_new_poll == false`.
+    fn sr_normal_gp_init(&self) -> bool {
+        false // srs_next.first == NULL (pinned empty)
+    }
+
+    /// `rcu_sr_normal_gp_cleanup` (tree.c:1712-1768):
+    /// `wait_tail = rcu_state.srs_wait_tail` — NULL (the init above
+    /// never set one) → the first return.
+    fn sr_normal_gp_cleanup(&self) {}
+
+    /// `rcu_poll_gp_seq_start` (tree.c:1408-1421).
+    fn poll_gp_seq_start(&mut self) {
+        if rcu_seq_state(self.state.gp_seq_polled) == 0 && seq_start(&mut self.state.gp_seq_polled)
+        {
+            self.warn_once(WARN_SITE_SEQ_START_POLL);
+        }
+        self.state.gp_seq_polled_snap = self.state.gp_seq_polled;
+    }
+
+    /// `rcu_poll_gp_seq_end` (tree.c:1424-1441).
+    fn poll_gp_seq_end(&mut self) {
+        let snap = self.state.gp_seq_polled_snap;
+        if snap != 0 && snap == self.state.gp_seq_polled {
+            if seq_end(&mut self.state.gp_seq_polled) {
+                self.warn_once(WARN_SITE_SEQ_END_POLL);
+            }
+            self.state.gp_seq_polled_snap = 0;
+            self.state.gp_seq_polled_exp_snap = 0;
+        } else {
+            self.state.gp_seq_polled_snap = 0;
+        }
+    }
+
+    /// `record_gp_stall_check_time` (tree_stall.h:201-213).
+    fn record_gp_stall_check_time(&mut self) {
+        self.state.gp_start = JIFFIES;
+        let j1 = TILL_STALL;
+        fence(Ordering::SeqCst); // the :207 smp_mb (->gp_start
+                                 // before ->jiffies_stall and the
+                                 // caller's ->gp_seq)
+        self.state.nr_fqs_jiffies_stall = 0;
+        self.state.jiffies_stall = JIFFIES.wrapping_add(j1);
+        self.state.jiffies_resched = JIFFIES + j1 / 2;
+        self.state.n_force_qs_gpstart = self.state.n_force_qs;
+    }
+
+    /// `zero_cpu_stall_ticks` (tree_stall.h:216-221).
+    fn zero_cpu_stall_ticks(&self, rdp: &mut RcuData) {
+        rdp.ticks_this_gp = 0;
+        rdp.softirq_snap = 0; // kstat_softirqs_cpu ≡ 0 (env)
+        rdp.last_fqs_resched = JIFFIES;
+    }
+
+    /// `rcu_gp_slow` (tree.c:1366-1371 + the :1359 suppression
+    /// helper — `rcu_gp_slow_suppress == NULL` → never suppressed):
+    /// the delay params are 0 in the reference config (gp_preinit/
+    /// gp_init/gp_cleanup_delay), so `delay > 0` is always false and
+    /// schedule_timeout_idle never runs.
+    fn gp_slow(&self, delay: i64) {
+        if delay > 0
+            && rcu_seq_ctr(self.state.gp_seq).is_multiple_of(
+                self.rcu_num_nodes as u64 * PER_RCU_NODE_PERIOD as u64 * delay as u64,
+            )
+        {
+            // schedule_timeout_idle(delay) — unreachable (delay ≡ 0
+            // in the reference config).
+        }
+    }
+
+    /// `rcu_preempt_has_tasks` (tree_plugin.h:467-470) — the static
+    /// EMPTY blkd_tasks list (reader increment, design §7 G-2/G-3).
+    pub fn preempt_has_tasks(&self) -> bool {
+        false
+    }
+
+    /// `rcu_preempt_blocked_readers_cgp` (tree_plugin.h:381-384):
+    /// `READ_ONCE(rnp->gp_tasks) != NULL`.
+    pub fn preempt_blocked_readers_cgp(&self) -> bool {
+        self.node.gp_tasks
+    }
+
+    /// `rcu_preempt_check_blocked_tasks` (tree_plugin.h:810-827) —
+    /// over the empty list: the WARN(gp_tasks)+dump and the
+    /// has_tasks gp_tasks-set leg are false; the trailing
+    /// WARN(rnp->qsmask) evaluates (gp_init runs this BEFORE
+    /// assigning qsmask, so it sees the PREVIOUS GP's residue — 0).
+    fn preempt_check_blocked_tasks(&mut self) {
+        if self.preempt_blocked_readers_cgp() {
+            self.seams.dump_blkd += 1; // dump_blkd_tasks (fail-loud)
+        }
+        if self.node.qsmask != 0 {
+            self.warn_once(WARN_SITE_CHECKBLK_QSMASK);
+        }
+    }
+
+    /// `rcu_preempt_boost_start_gp` (tree_plugin.h:1392-1394, the
+    /// variant the reference config selects): empty body.
+    fn preempt_boost_start_gp(&self) {}
+
+    /// `rcu_init_new_rnp` (tree.c:4191-4211): the WARN's condition
+    /// is `rnp->wait_blkd_tasks` — the ONLY call site (tree.c:1939)
+    /// is gated on `!rnp->wait_blkd_tasks`, so the WARN is
+    /// structurally false; the walk `rnp = rnp->parent` is None at
+    /// the single node → immediate return.
+    fn init_new_rnp(&self) {}
+
+    /// `rcu_cleanup_dead_rnp` (tree.c:4157-4183): `!IS_ENABLED
+    /// (CONFIG_HOTPLUG_CPU)` → the first early return.
+    fn cleanup_dead_rnp(&self) {}
+
+    /// `rcu_gpnum_ovf` (tree.c:803-813).
+    fn gpnum_ovf(&self, rdp: &mut RcuData, rnp_gp_seq: u64) {
+        if ULONG_CMP_LT(rdp.gp_seq.wrapping_add(self.seq_gpwrap_lag), rnp_gp_seq) {
+            rdp.gpwrap = true;
+            rdp.gpwrap_count += 1;
+        }
+        if ULONG_CMP_LT(rdp.iw_gp_seq.wrapping_add(u64::MAX / 4), rnp_gp_seq) {
+            rdp.iw_gp_seq = rnp_gp_seq.wrapping_add(u64::MAX / 4);
+        }
+    }
+
+    /// `rcu_disable_urgency_upon_qs` (tree.c:722-731):
+    /// `tick_nohz_full_cpu ≡ false` (env) → the forced-tick leg
+    /// never fires.
+    fn disable_urgency_upon_qs(&self, rdp: &mut RcuData) {
+        rdp.rcu_urgent_qs = false;
+        rdp.rcu_need_heavy_qs = false;
+    }
+
+    /// `rcu_start_this_gp` (tree.c:1014-1082) — `rnp_start` is the
+    /// root (the only node); the funnel walk is a single iteration
+    /// exiting at the `!rnp->parent` break.
+    fn start_this_gp(&mut self, rdp: &mut RcuData, gp_seq_req: u64) -> bool {
+        let mut ret = false;
+        // trace "Startleaf"
+        if ULONG_CMP_GE(self.node.gp_seq_needed, gp_seq_req)
+            || rcu_seq_started(self.node.gp_seq, gp_seq_req)
+        {
+            // "Prestarted" → unlock_out (:1034-1040).
+            self.unlock_out_push(rdp, gp_seq_req);
+            return false;
+        }
+        self.node.gp_seq_needed = gp_seq_req;
+        if rcu_seq_state(self.node.gp_seq) != 0 {
+            // "GP is in progress: rcu_gp_cleanup() will see the
+            // marking" → "Startedleaf" → unlock_out (:1042-1050).
+            self.unlock_out_push(rdp, gp_seq_req);
+            return false;
+        }
+        // `if (rnp != rnp_start && rnp->parent != NULL)` — n/a;
+        // `if (!rnp->parent) break;` — taken ("At root, and perhaps
+        // also leaf.").
+        // "If GP already in progress, just leave, otherwise start
+        // one." (:1055-1072)
+        if self.gp_in_progress() {
+            // "Startedleafroot"
+        } else {
+            // "Startedroot"
+            self.state.gp_flags |= RCU_GP_FLAG_INIT;
+            self.state.gp_req_activity = JIFFIES;
+            if self.state.gp_kthread_exists {
+                ret = true; // Caller must wake the GP kthread.
+            }
+            // else: "NoGPkthread" (:1066-1068) → unlock_out.
+        }
+        self.unlock_out_push(rdp, gp_seq_req);
+        ret
+    }
+
+    /// `rcu_start_this_gp`'s unlock_out leg (tree.c:1074-1079):
+    /// push the furthest-requested GP to the leaf and the rdp — the
+    /// single-node leaf IS the root, so the C's
+    /// `rnp_start->gp_seq_needed = rnp->gp_seq_needed` is a
+    /// self-write (kept visible).
+    fn unlock_out_push(&mut self, rdp: &mut RcuData, gp_seq_req: u64) {
+        if ULONG_CMP_LT(gp_seq_req, self.node.gp_seq_needed) {
+            // C also writes `rnp_start->gp_seq_needed =
+            // rnp->gp_seq_needed` — the self-write is an observability
+            // no-op for the racing READ_ONCEs that motivate the
+            // WRITE_ONCEs, and single-node has rnp_start == rnp.
+            rdp.gp_seq_needed = self.node.gp_seq_needed;
+        }
+    }
+
+    /// `rcu_accelerate_cbs` (tree.c:1139-1176).
+    fn accelerate_cbs(&mut self, rdp: &mut RcuData) -> bool {
+        // If no pending (not yet ready to invoke) callbacks,
+        // nothing to do. (:1147-1149)
+        if !rdp.cblist.pend_cbs() {
+            return false;
+        }
+        // "Callbacks are often registered with incomplete
+        // grace-period information... the following code checks
+        // this estimate and improves it when possible" (:1151-1160)
+        let gs = self.get_state_full();
+        let mut ret = false;
+        if rdp.cblist.accelerate(&gs) {
+            ret = self.start_this_gp(rdp, gs.norm);
+        }
+        // The AccWaitCB/AccReadyCB traces + SegCbPreAcc/PostAcc are
+        // observation-only (elided, the crate convention).
+        ret
+    }
+
+    /// `rcu_accelerate_cbs_unlocked` (tree.c:1185-1203).
+    fn accelerate_cbs_unlocked(&mut self, rdp: &mut RcuData) {
+        let gs = self.get_state_full();
+        if !rdp.gpwrap && ULONG_CMP_GE(rdp.gp_seq_needed, gs.norm) {
+            // "Old request still live, so mark recent callbacks."
+            let _ = rdp.cblist.accelerate(&gs);
+            return;
+        }
+        // raw_spin_lock_rcu_node(rnp) — the machine's node.
+        let needwake = self.accelerate_cbs(rdp);
+        if needwake {
+            self.kthread_wake();
+        }
+    }
+
+    /// `rcu_advance_cbs` (tree.c:1215-1232).
+    fn advance_cbs(&mut self, rdp: &mut RcuData) -> bool {
+        if !rdp.cblist.pend_cbs() {
+            return false;
+        }
+        // "Find all callbacks whose grace periods have completed
+        // (either normal or expedited) and put them into the
+        // RCU_DONE_TAIL sublist." — the machine supplies the
+        // GpPollState (the prior slice's seam, now internal).
+        let poll = self.poll_state();
+        rdp.cblist.advance(&poll);
+        // "Classify any remaining callbacks."
+        self.accelerate_cbs(rdp)
+    }
+
+    /// `__note_gp_changes` (tree.c:1269-1316). `rcu_rdp_is_offloaded
+    /// ≡ false` (NOCB unset): the `if (!offloaded)` legs always run.
+    fn note_gp_changes_core(&mut self, rdp: &mut RcuData) -> bool {
+        // "Nothing to do" (:1277-1279):
+        if rdp.gp_seq == self.node.gp_seq {
+            return false;
+        }
+        let ret;
+        // "Handle the ends of any preceding grace periods first."
+        if rcu_seq_completed_gp(rdp.gp_seq, self.node.gp_seq) || rdp.gpwrap {
+            ret = self.advance_cbs(rdp); // "Advance CBs."
+            rdp.core_needs_qs = false;
+            // trace "cpuend" — elided.
+        } else {
+            ret = self.accelerate_cbs(rdp); // "Recent CBs."
+            if rdp.core_needs_qs {
+                let qm = self.node.qsmask;
+                rdp.core_needs_qs = (qm & rdp.grpmask) != 0;
+            }
+        }
+        // "Now handle the beginnings of any new-to-this-CPU grace
+        // periods." (:1292-1306)
+        if rcu_seq_new_gp(rdp.gp_seq, self.node.gp_seq) || rdp.gpwrap {
+            // trace "cpustart" — elided.
+            let qm = self.node.qsmask;
+            let need_qs = (qm & rdp.grpmask) != 0;
+            rdp.cpu_no_qs_norm = need_qs;
+            rdp.core_needs_qs = need_qs;
+            self.zero_cpu_stall_ticks(rdp);
+        }
+        rdp.gp_seq = self.node.gp_seq; // "Remember new GP state."
+        if ULONG_CMP_LT(rdp.gp_seq_needed, self.node.gp_seq_needed) || rdp.gpwrap {
+            rdp.gp_seq_needed = self.node.gp_seq_needed;
+        }
+        // IS_ENABLED(CONFIG_PROVE_RCU) → the last_sched_clock write:
+        // config-off.
+        rdp.gpwrap = false;
+        self.gpnum_ovf(rdp, self.node.gp_seq);
+        ret
+    }
+
+    /// `note_gp_changes` (tree.c:1318-1337) — the CALLS-IN counter
+    /// (the dump's note column) fires first, mirroring the C
+    /// harness's entry wrapper (oracle_main.c).
+    pub fn note_gp_changes(&mut self, rdp: &mut RcuData) {
+        self.note_calls += 1;
+        let rnp_gp_seq = self.node.gp_seq;
+        // The `|| !raw_spin_trylock_rcu_node(rnp)` leg: the trylock
+        // always succeeds (single machine).
+        if rdp.gp_seq == rnp_gp_seq && !rdp.gpwrap {
+            return;
+        }
+        let needwake = self.note_gp_changes_core(rdp);
+        // rcu_strict_gp_check_qs(): !CONFIG_RCU_STRICT_GRACE_PERIOD
+        // → empty (tree.c:1255-1261).
+        if needwake {
+            self.kthread_wake();
+        }
+    }
+
+    /// `rcu_report_qs_rsp` (tree.c:2348-2356).
+    fn report_qs_rsp(&mut self) {
+        if !self.gp_in_progress() {
+            self.warn_once(WARN_SITE_RSP_NOTINPROGRESS);
+        }
+        self.state.gp_flags |= RCU_GP_FLAG_FQS;
+        // raw_spin_unlock_irqrestore(root) — the machine's node.
+        self.kthread_wake();
+    }
+
+    /// `rcu_report_qs_rnp` (tree.c:2372-2427) — the upward walk is
+    /// the single root: one iteration, `parent == NULL` → break
+    /// holding the root lock → fall through to rsp. `oldmask` (the
+    /// child-already-zeroed WARN) is 0 by construction on the only
+    /// level; the non-leaf blocked WARN is structurally false (leaf).
+    fn report_qs_rnp(&mut self, mask: u64, gps: u64) {
+        // "Walk up the rcu_node hierarchy."
+        if ((self.node.qsmask & mask) == 0) && mask != 0 {
+            // "Our bit has already been cleared... done." (:2384)
+            return;
+        }
+        if self.node.gp_seq != gps {
+            // "...or the relevant grace period is already over."
+            return;
+        }
+        self.node.qsmask &= !mask;
+        if self.node.qsmask != 0 || self.preempt_blocked_readers_cgp() {
+            // "Other bits still set at this level, so done."
+            return;
+        }
+        self.node.completedqs = self.node.gp_seq;
+        // `mask = rnp->grpmask; if (rnp->parent == NULL) break;`
+        // (holding the root lock) — taken.
+        // "Get here if we are the last CPU to pass through a
+        // quiescent state for this grace period." (:2421-2426)
+        self.report_qs_rsp();
+    }
+
+    /// `rcu_report_qs_rdp` (tree.c:2475-2522). The
+    /// `WARN_ON_ONCE(rdp->cpu != smp_processor_id())` identity check
+    /// is the harness's own consistency (the caller passes the rdp
+    /// OF THE ACTING CPU — never violated in the corpus, recorded).
+    fn report_qs_rdp(&mut self, rdp: &mut RcuData) {
+        if rdp.cpu_no_qs_norm || rdp.gp_seq != self.node.gp_seq || rdp.gpwrap {
+            // "The grace period in which this quiescent state was
+            // recorded has ended, so don't report it upwards."
+            rdp.cpu_no_qs_norm = true; // "need qs for new gp."
+            return;
+        }
+        let mask = rdp.grpmask;
+        rdp.core_needs_qs = false;
+        if (self.node.qsmask & mask) == 0 {
+            return;
+        }
+        // "This GP can't end until cpu checks in, so all of our
+        // callbacks can be processed during the next GP."
+        if self.accelerate_cbs(rdp) {
+            // "So complain, but don't awaken." (:2513-2516)
+            self.warn_once(WARN_SITE_RDP_ACCEL);
+        }
+        self.disable_urgency_upon_qs(rdp);
+        let gps = self.node.gp_seq;
+        self.report_qs_rnp(mask, gps);
+        // ^^^ released the rnp lock.
+    }
+
+    /// `rcu_check_quiescent_state` (tree.c:2530-2555).
+    pub fn check_quiescent_state(&mut self, rdp: &mut RcuData) {
+        // "Check for grace-period ends and beginnings."
+        self.note_gp_changes(rdp);
+        // "Does this CPU still need to do its part for current
+        // grace period?"
+        if !rdp.core_needs_qs {
+            return;
+        }
+        // "Was there a quiescent state since the beginning of the
+        // grace period?"
+        if rdp.cpu_no_qs_norm {
+            return;
+        }
+        // "Tell RCU we are done."
+        self.report_qs_rdp(rdp);
+    }
+
+    /// `rcu_qs` (tree_plugin.h:298-309): the per-CPU norm-bit clear
+    /// (the `WRITE_ONCE(current->rcu_read_unlock_special.b.need_qs,
+    /// false)` targets the acting task — env model, the C harness's
+    /// g_current_task; no machine state here).
+    pub fn rcu_qs(&self, rdp: &mut RcuData) {
+        if rdp.cpu_no_qs_norm {
+            rdp.cpu_no_qs_norm = false;
+            fence(Ordering::SeqCst); // the :306 barrier() ("Co-
+                                     // ordinate with
+                                     // rcu_flavor_sched_clock_irq")
+        }
+    }
+
+    /// `rcu_future_gp_cleanup` (tree.c:1088-1098).
+    fn future_gp_cleanup(&mut self) -> bool {
+        let needmore = ULONG_CMP_LT(self.node.gp_seq, self.node.gp_seq_needed);
+        if !needmore {
+            self.node.gp_seq_needed = self.node.gp_seq; // "Avoid
+                                                        // counter
+                                                        // wrap."
+        }
+        needmore
+    }
+
+    /// `rcu_gp_fqs_check_wake` (tree.c:2032-2050) — `gfp` arrives
+    /// pre-READ by the caller (the C's `int gpflags` from the GP
+    /// kthread's fqs wait).
+    pub fn gp_fqs_check_wake(&self, gfp: &mut i32) -> bool {
+        // "If under overload conditions, force an immediate FQS
+        // scan."
+        if *gfp & RCU_GP_FLAG_OVLD != 0 {
+            return true;
+        }
+        // "Someone like call_rcu() requested a force-quiescent-
+        // state scan."
+        *gfp = self.state.gp_flags;
+        if *gfp & RCU_GP_FLAG_FQS != 0 {
+            return true;
+        }
+        // "The current grace period has completed."
+        if self.node.qsmask == 0 && !self.preempt_blocked_readers_cgp() {
+            return true;
+        }
+        false
+    }
+
+    /// `rcu_gp_init` (tree.c:1831-2026) — `rdp` is the acting CPU's
+    /// data: THE GP-KTHREAD MODEL RUNS ON CPU 0 (the frozen
+    /// this_cpu_ptr(&rcu_data) legs), the design §4 model the corpus
+    /// encodes with the `G` op.
+    pub fn gp_init(&mut self, rdp: &mut RcuData) -> bool {
+        self.state.gp_activity = JIFFIES;
+        if self.state.gp_flags == 0 {
+            // "Spurious wakeup, tell caller to go back to sleep."
+            return false;
+        }
+        self.state.gp_flags = 0; // "Clear all flags: New GP."
+        if self.gp_in_progress() {
+            // "Grace period already in progress, don't start
+            // another." (:1852-1859)
+            self.warn_once(WARN_SITE_GP_INIT_INPROGRESS);
+            return false;
+        }
+        // "Advance to a new grace period and initialize state."
+        self.record_gp_stall_check_time();
+        // "A new wait segment must be started before gp_seq
+        // advanced" (:1872-1877).
+        let start_new_poll = self.sr_normal_gp_init();
+        // "rcu_seq_start() must happen BEFORE the CPU hotplug scan"
+        // (:1878-1895):
+        if seq_start(&mut self.state.gp_seq) {
+            self.warn_once(WARN_SITE_SEQ_START_GPINIT);
+        }
+        // The PROVE_RCU done_exact guardband WARN: config-off.
+        self.poll_gp_seq_start();
+        if start_new_poll {
+            self.seams.poll_new += 1; // (void)start_poll_synchronize_rcu()
+        }
+        // "Apply per-leaf buffered online and offline operations."
+        self.state.gp_state = RCU_GP_ONOFF;
+        // rcu_for_each_leaf_node — the single leaf:
+        if self.node.qsmaskinit == self.node.qsmaskinitnext && !self.node.wait_blkd_tasks {
+            // "Nothing to do on this leaf rcu_node structure."
+        } else {
+            // "Record old state, apply changes to ->qsmaskinit."
+            let oldmask = self.node.qsmaskinit;
+            self.node.qsmaskinit = self.node.qsmaskinitnext;
+            // "If zero-ness of ->qsmaskinit changed, propagate up
+            // tree."
+            if (oldmask == 0) != (self.node.qsmaskinit == 0) {
+                if oldmask == 0 {
+                    // "First online CPU for rcu_node."
+                    if !self.node.wait_blkd_tasks {
+                        self.init_new_rnp();
+                    }
+                } else if self.preempt_has_tasks() {
+                    self.node.wait_blkd_tasks = true;
+                } else {
+                    // "Last offline CPU and can propagate."
+                    self.cleanup_dead_rnp();
+                }
+            }
+            if self.node.wait_blkd_tasks && (!self.preempt_has_tasks() || self.node.qsmaskinit != 0)
+            {
+                self.node.wait_blkd_tasks = false;
+                if self.node.qsmaskinit == 0 {
+                    self.cleanup_dead_rnp();
+                }
+            }
+        }
+        self.gp_slow(0); // gp_preinit_delay ("Races with CPU hotplug.")
+                         // "Set the quiescent-state-needed bits... in breadth-first
+                         // order" — the single node:
+        self.state.gp_state = RCU_GP_INIT;
+        {
+            self.gp_slow(0); // gp_init_delay
+            self.preempt_check_blocked_tasks();
+            self.node.qsmask = self.node.qsmaskinit;
+            self.node.gp_seq = self.state.gp_seq;
+            if rdp.mynode_is_root {
+                // "if (rnp == rdp->mynode)" (:1978-1979)
+                let _ = self.note_gp_changes_core(rdp);
+            }
+            self.preempt_boost_start_gp();
+            // trace_rcu_grace_period_init — elided.
+            // "Quiescent states for tasks on any now-offline CPUs."
+            let mask = self.node.qsmask & !self.node.qsmaskinitnext;
+            self.node.rcu_gp_init_mask = mask;
+            if (mask != 0 || self.node.wait_blkd_tasks) && self.node.level == 0 {
+                let gps = self.node.gp_seq;
+                self.report_qs_rnp(mask, gps);
+            }
+            // else: raw_spin_unlock_irq_rcu_node — the machine's
+            // node.
+        }
+        // CONFIG_RCU_STRICT_GRACE_PERIOD off → no on_each_cpu leg.
+        // "Immediately report QS for the GP kthread's CPU." (the
+        // preempt_disable/enable pair: env no-ops)
+        self.rcu_qs(rdp);
+        self.report_qs_rdp(rdp);
+        true
+    }
+
+    /// `rcu_gp_cleanup` (tree.c:2177-2299) — `rdp`: the GP-kthread
+    /// model's rdp (cpu 0, design §4), the frozen this_cpu_ptr legs.
+    pub fn gp_cleanup(&mut self, rdp: &mut RcuData) {
+        self.state.gp_activity = JIFFIES;
+        self.state.gp_end = JIFFIES;
+        let gp_duration = self.state.gp_end.wrapping_sub(self.state.gp_start);
+        if gp_duration > self.state.gp_max {
+            self.state.gp_max = gp_duration;
+        }
+        // "safe for us to drop the lock in order to mark the grace
+        // period as completed in all of the rcu_node structures."
+        self.poll_gp_seq_end();
+        // "Propagate new ->gp_seq value to rcu_node structures..."
+        let mut new_gp_seq = self.state.gp_seq;
+        if seq_end(&mut new_gp_seq) {
+            self.warn_once(WARN_SITE_SEQ_END_LOCAL);
+        }
+        let mut needgp = false;
+        // rcu_for_each_node_breadth_first — the single node:
+        {
+            if self.preempt_blocked_readers_cgp() {
+                self.seams.dump_blkd += 1; // dump_blkd_tasks
+                                           // (fail-loud)
+            }
+            if self.node.qsmask != 0 {
+                self.warn_once(WARN_SITE_CLEANUP_QSMASK);
+            }
+            self.node.gp_seq = new_gp_seq;
+            // `if (!rnp->parent) smp_mb();` (:2240-2246 — order
+            // against failing poll_state_synchronize_rcu_full()):
+            fence(Ordering::SeqCst);
+            if rdp.mynode_is_root {
+                needgp = self.note_gp_changes_core(rdp) || needgp;
+            }
+            // "smp_mb() provided by prior unlock-lock pair."
+            needgp = self.future_gp_cleanup() || needgp;
+            // The cbovldmask cb_ovld reset loop
+            // (check_cb_ovld_locked): cbovldmask ≡ 0 → no
+            // iterations.
+            // rcu_nocb_gp_get ≡ NULL / rcu_nocb_gp_cleanup(NULL) ≡
+            // the #else no-op (tree_nocb.h:1711-1717).
+            // cond_resched_tasks_rcu_qs: env no-op.
+            self.state.gp_activity = JIFFIES;
+            self.gp_slow(0); // gp_cleanup_delay
+        }
+        // "Declare grace period done, trace first to use old GP
+        // number." (:2261-2264)
+        if seq_end(&mut self.state.gp_seq) {
+            self.warn_once(WARN_SITE_SEQ_END_STATE);
+        }
+        self.state.gp_state = RCU_GP_IDLE;
+        // "Check for GP requests since above loop."
+        if !needgp && ULONG_CMP_LT(self.node.gp_seq, self.node.gp_seq_needed) {
+            // trace "CleanupMore"
+            needgp = true;
+        }
+        // "Advance CBs to reduce false positives below." —
+        // rcu_rdp_is_offloaded ≡ false (NOCB unset), so the C's
+        // `(offloaded || !rcu_accelerate_cbs(...))` short-circuit
+        // always takes the accelerate leg:
+        let accelled = self.accelerate_cbs(rdp);
+        if !accelled && needgp {
+            self.state.gp_flags = RCU_GP_FLAG_INIT;
+            self.state.gp_req_activity = JIFFIES;
+            // trace "newreq" — elided.
+        } else {
+            // "clear all of the other ->gp_flags bits."
+            self.state.gp_flags &= RCU_GP_FLAG_INIT;
+        }
+        // "Make synchronize_rcu() users aware of the end of old
+        // grace period."
+        self.sr_normal_gp_cleanup();
+        // CONFIG_RCU_STRICT_GRACE_PERIOD off → no on_each_cpu leg.
+    }
+
+    /// The `call_rcu_core` GP-kick guard BODY (tree.c:3083-3099) —
+    /// the seam the prior slice stubbed, now live: note_gp_changes,
+    /// then the no-GP-in-progress request leg OR the mid-GP kick
+    /// leg (whose rcu_force_quiescent_state is the fail-loud FQS
+    /// seam). Reached from `call_rcu` (crate root) via
+    /// [`Machine::call_rcu_core_guard`].
+    fn call_rcu_core_kick(&mut self, rdp: &mut RcuData, head: *mut crate::RcuHead) {
+        // "Are we ignoring a completed grace period?"
+        self.note_gp_changes(rdp);
+        // "Start a new grace period if one not already started."
+        if !self.gp_in_progress() {
+            self.accelerate_cbs_unlocked(rdp);
+        } else {
+            // "Give the grace period a kick."
+            rdp.blimit = DEFAULT_MAX_RCU_BLIMIT;
+            if self.state.n_force_qs == rdp.n_force_qs_snap
+                && !core::ptr::eq(rdp.cblist.first_pend_cb() as *const _, head as *const _)
+            {
+                self.seams.fqs += 1; // rcu_force_quiescent_state
+            }
+            rdp.n_force_qs_snap = self.state.n_force_qs;
+            rdp.qlen_last_fqs_check = rdp.cblist.n_cbs();
+        }
+    }
+
+    /// The `call_rcu_core` GP-kick GUARD (tree.c:3081-3082) — the
+    /// entry `call_rcu` reaches after the enqueue and the
+    /// irq/offline gates (the `!rcu_is_watching()` invoke leg is
+    /// the recorded ALWAYS-WATCHING constant).
+    pub fn call_rcu_core_guard(&mut self, rdp: &mut RcuData, head: *mut crate::RcuHead) {
+        if rdp.cblist.n_cbs() > rdp.qlen_last_fqs_check + self.qhimark {
+            self.call_rcu_core_kick(rdp, head);
+        }
+    }
+
+    /// `invoke_rcu_core` (the fail-loud softirq-raise seam,
+    /// unreachable while `rcu_is_watching() ≡ true` — the recorded
+    /// phase constant).
+    #[allow(dead_code)]
+    fn invoke_rcu_core(&mut self) {
+        self.seams.invoke_core += 1;
+    }
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self::new()
+    }
+}

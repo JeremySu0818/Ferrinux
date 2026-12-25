@@ -1,0 +1,199 @@
+# M-B.26 grace slice — the GP-MACHINERY scenario corpus.
+#
+# Replayed by BOTH the frozen-C oracle (tools/oracle/rcu/oracle_main.c,
+# out/corpus-gp.txt) and the Rust mirror interpreter
+# (rust/kernel/rcu/tests/oracle_dump.rs). `# scenario-gp NAME` resets
+# to the BOOT model (design rcu-grace-slice.md §5); every op of a GP
+# scenario is followed by the O/K records (the cblist, unchanged
+# grammar) + a P record (the machine: rcu_state + node[0] + the four
+# rdp GP fields + the fail-loud seam counters — see oracle_main.c).
+#
+# GRAMMAR additions (the C citations are the frozen fragments):
+#   G  the GP-kthread REQWAIT wake: call the FROZEN rcu_gp_init(); the
+#      kthread model runs on cpu0 (gp_init's this_cpu QS report).
+#      Echoes the bool in the O record's ret column.
+#   Q <cpu>  the tick+core quiescence leg (the op's MEANING — the
+#      scheduler determined this CPU is outside a read-side crit sect
+#      — is environment; the CODE is the frozen pair): rcu_qs() then
+#      rcu_check_quiescent_state(rdp) (note_gp_changes + the
+#      core_needs_qs / cpu_no_qs guards + rcu_report_qs_rdp).
+#   C  the fqs-loop EXIT: when rcu_gp_in_progress() and the frozen
+#      rcu_gp_fqs_check_wake sees completion, call rcu_gp_cleanup();
+#      echoes 1/0 (0 = the kthread is still waiting — the timer-driven
+#      rcu_gp_fqs forcing scan is not modeled, design §4).
+#   W <qlen>  unchanged knob — negative values now fire the kick GUARD
+#      whose BODY is the frozen call_rcu_core branch: note_gp_changes
+#      + (no GP running) rcu_accelerate_cbs_unlocked ->
+#      rcu_accelerate_cbs -> rcu_start_this_gp (the GP REQUEST path:
+#      gp_flags |= RCU_GP_FLAG_INIT, rnp->gp_seq_needed = snap); a GP
+#      ALREADY RUNNING takes the frozen ELSE branch (blimit + possible
+#      rcu_force_quiescent_state = the fail-loud g_fqs seam — the
+#      corpus arms the guard, never fires it mid-GP).
+#
+# Counterexample predictions (design §7, recorded BEFORE any run):
+#   gp-basic: the segment moves WAIT->DONE only at the C op (never at
+#     G, never at a Q); qsmask 1111->1110 at G (the kthread cpu0
+#     reports inside rcu_gp_init), ->0 as the last cpu's SECOND Q
+#     fires (below), with gp_flags gaining the FQS bit
+#     (rcu_report_qs_rsp); state.gp_seq 0->1 at G (rcu_seq_start) and
+#     ->4 at C (rcu_seq_end via the node loop's new_gp_seq).
+#   gp-mid-spurious: the second G returns 0 (gp_flags were cleared by
+#     the first — the spurious-wakeup early return), state unchanged.
+#   gp-early-report: the Q before the GP exists clears only the boot
+#     cpu_no_qs bit and is INERT; the kthread-cpu double report is
+#     INERT (core_needs_qs false); the second C sees no GP in progress
+#     and echoes 0.
+#   gp-two-gen/three-gen: after C1 the request re-arms through the
+#     SAME kick guard (the REQUEST branch never re-raises
+#     qlen_last_fqs_check) -> gen2 E snapshots rcu_seq_snap(4)=8, gen3
+#     rcu_seq_snap(8)=12; each C advances one more segment DONE
+#     (0 -> 1 -> 2 -> 3).
+#   gp-quiet-nokick: with the guard never fired, every GP-machine
+#     field stays 0 and G is spurious (returns 0).
+#   gp-qs-then-enqueue: a mid-GP enqueue with the kick GUARD DISARMED
+#     (W 5) takes NO guard branch (no g_fqs seam); the callback's
+#     stamp is the mid-GP rcu_seq_snap(1)=8, so the cleanup's advance
+#     leaves it WAIT while the gen-1 segment flips DONE (the second C
+#     sees no GP and echoes 0) — the callback waits for the NEXT GP.
+#
+# FIRST-RUN CONFLICT + RESOLUTION (recorded after the first run,
+# from the frozen sources — the scenarios, not the machine, changed):
+# a cpu's FIRST Q after a GP starts never reports. rcu_qs() clears
+# cpu_no_qs.b.norm, but the SAME op's note_gp_changes ->
+# __note_gp_changes new-gp leg re-arms cpu_no_qs.b.norm = need_qs
+# (the rdp had not yet seen the new gp_seq), so
+# rcu_check_quiescent_state's `if (rdp->cpu_no_qs.b.norm) return`
+# bails (tree.c:2530-2555, 1300-1305). The SECOND Q of each cpu per
+# GP finds gp_seq already synced (note early-returns), clears norm
+# again and reports. Every corpus GP now gives every non-kthread cpu
+# exactly two Q events per grace period — which is also why a
+# single-Q scenario could never complete a GP, a stronger
+# counterexample for the qsmask walk than originally recorded.
+
+# scenario-gp gp-spurious
+G
+# end
+
+# scenario-gp gp-quiet-nokick
+E 0
+E 1
+G
+Q 0
+Q 1
+# end
+
+# scenario-gp gp-basic
+W -10000
+E 0
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+# end
+
+# scenario-gp gp-early-report
+W -10000
+E 0
+Q 2
+G
+Q 0
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+C
+# end
+
+# scenario-gp gp-mid-spurious
+W -10000
+E 0
+G
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+# end
+
+# scenario-gp gp-two-gen
+W -10000
+E 0
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+E 1
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+E 2
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+# end
+
+# scenario-gp gp-qs-then-enqueue
+W -10000
+E 0
+G
+Q 1
+Q 1
+W 5
+E 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+C
+# end
+
+# scenario-gp gp-kthread-cpu-qs
+# The kthread cpu's (cpu0's) Q pair AFTER all qsmask bits cleared
+# (its bit was never armed). PREDICTIONS: the first Q0 notes
+# (new-GP arm, need_qs = qsmask&1 = 0 -> norm/core false), rdp0
+# gp_seq 0 -> 1; the second Q0 inert (core false); C then runs
+# cleanup with rdp0.gp_seq ALREADY 1 (gp-basic notes it at 0 — the
+# distinguishing delta): the note completed-leg's advance_cbs
+# accelerate re-classifies the kick cb at snap(4)=8 ->
+# rnp.gp_seq_needed 8 + gp_flags INIT re-arm (the "GP requests
+# since the loop" leg), rdp gp_seq_needed 8. node.gp_seq 4,
+# state.gp_seq 4, qsmask 0; final P differs from gp-basic ONLY in
+# the needed/flags columns.
+W -10000
+E 0
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+Q 0
+Q 0
+C
+# end

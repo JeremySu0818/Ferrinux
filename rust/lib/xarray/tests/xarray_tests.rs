@@ -90,7 +90,7 @@ fn node_encoding() {
     assert!(!xa_is_node(14)); // sibling.
     assert!(!xa_is_node(1030)); // zero.
     assert!(!xa_is_node(1026)); // retry.
-    // The threshold: 4098 is internal (4098&3=2) AND > 4096 → a node.
+                                // The threshold: 4098 is internal (4098&3=2) AND > 4096 → a node.
     assert!(xa_is_node(4098));
     // 4096 is not internal ((4096&3)=0) → not a node.
     assert!(!xa_is_node(4096));
@@ -104,7 +104,7 @@ fn sibling_encoding() {
     assert_eq!(xa_to_sibling(22), 5);
     assert!(xa_is_sibling(22));
     assert!(xa_is_sibling(xa_mk_sibling(0))); // mk_sibling(0) = 2.
-    // The boundary: mk_sibling(63) = 254 is NOT a sibling (== bound).
+                                              // The boundary: mk_sibling(63) = 254 is NOT a sibling (== bound).
     assert_eq!(xa_mk_sibling(63), 254);
     assert!(!xa_is_sibling(254));
     // A node (large internal) is not a sibling.
@@ -156,7 +156,7 @@ fn init_and_empty() {
         XA_FLAGS_TRACK_FREE
     );
     assert!(xa.is_empty()); // head still NULL.
-    // A non-empty head.
+                            // A non-empty head.
     xa.xa_head
         .store(xa_mk_value(42), core::sync::atomic::Ordering::Relaxed);
     assert!(!xa.is_empty());
@@ -291,7 +291,7 @@ fn xas_helpers() {
     xas.set_err(-12);
     assert_eq!(xas.error(), -12);
     assert!(xas.invalid()); // (XA_ERROR & 3) == 2.
-    // reset → XAS_RESTART.
+                            // reset → XAS_RESTART.
     xas.reset();
     assert_eq!(xas.xa_node, XAS_RESTART);
     // retry: zero → true; retry → reset + true; else false.
@@ -312,7 +312,7 @@ fn traversal_free_functions() {
     // get_offset: (index >> shift) & MASK.
     assert_eq!(unsafe { get_offset(5, node_addr) }, 0); // (5>>6)&63 = 0.
     assert_eq!(unsafe { get_offset(70, node_addr) }, 1); // (70>>6)&63 = 1.
-    // xa_entry_at: the slot read.
+                                                         // xa_entry_at: the slot read.
     assert_eq!(unsafe { xa_entry_at(node_addr, 3) }, xa_mk_value(7));
     // xa_zero_to_null.
     assert_eq!(xa_zero_to_null(XA_ZERO_ENTRY), 0);
@@ -400,7 +400,7 @@ fn xas_find_helpers() {
     assert!(xas_not_node(XAS_BOUNDS));
     assert!(xas_not_node(XAS_RESTART));
     assert!(!xas_not_node(node_addr)); // 8-aligned → &3 == 0.
-    // rcu_read_lock/unlock are no-ops (the early-boot reduction).
+                                       // rcu_read_lock/unlock are no-ops (the early-boot reduction).
     rcu_read_lock();
     rcu_read_unlock();
 }
