@@ -182,9 +182,24 @@ line 3282) all DETECTED; every probe reverted byte-identical;
 production diff ZERO. Shrink call legs stay unit-pinned
 (recorded slice boundary). Registry discard row de-staled; the
 grace/reclaim/discard rows now all carry recheck evidence and
-close TOGETHER next: the cycle-closure review (run
-dependencies.py discard + --reopen checks; register row changes
-need `## Acceptance <id>` markers in staged evidence). M-B.29 (G-4c) landed the tick,
+close TOGETHER. M-B.36 (the cycle closure) LANDED (this
+commit): every direction exercised; context.py --verify PASSED at
+172ae88 with tools/oracle/rcu/run.sh (grace: 61 scenarios across 4
+corpora, observations byte-equal C-vs-mirror), tools/oracle/reclaim/
+run.sh (reclaim: 9 scenarios incl. the mixed-kind quantum legs) and
+tools/oracle/slub-init/run.sh (discard: 22 scenarios, 19 distinct
+outcomes) + the task row's corpus-task leg (14 scenarios — the
+closure review caught grace's task prerequisite open; its recheck
+landed with M-B.31, so the cycle closes as
+grace/reclaim/discard/task), the runners' observations support
+landed at 359d9bf/172ae88. Register: grace, reclaim, discard and
+task CLOSED on
+docs/evidence/grace-cycle/README.md (acceptance sections + digested
+verify logs). dependencies.py --reopen discard: no register change
+(all consumers are themselves open rechecks). The anchor line keeps
+the (now closed) grace key until the next unit re-anchors; movement
+off a CLOSED row is unconstrained. Fully unblocked next: large
+(backing+discard) and irq (reclaim+smp). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -200,7 +215,8 @@ docs/evidence/grace/m26-grace-machine-20261225.log.
 python3 tools/tests/context.py grace mm/slub.c:5801-5830 rust/mm/slub/src/rcu.rs:293-382 rust/mm/slub/tests/rcu_tests.rs:130-198
 ```
 
-Keep reclaim, discard and downstream gates open.
+The grace/reclaim/discard cycle is CLOSED; keep the irq,
+flush, large, pool, files, policy, vmas and dispatch rechecks open.
 Blocked reclaim on grace <ALL grace inputs are now live: the real G-1
 machine with G-4a FQS forcing, G-4b callback-invoke machinery,
 G-4c tick/raise sources, G-4d(i) xarray end-to-end, the G-2/G-3
