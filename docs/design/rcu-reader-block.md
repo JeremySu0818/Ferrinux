@@ -21,10 +21,13 @@ row is superseded by this document.
   rdp->mynode; under rnp->lock: set blocked=1, blocked_node :=
   rnp, rcu_preempt_ctxt_queue(rnp, rdp); ELSE →
   rcu_preempt_deferred_qs(t). Then the FROZEN rcu_qs() + the exp
-  leg (dead) + rcu_tasks_qs (harness env: the rcu_tasks_holdout
-  no-op model, already carried). The harness calls this under the
-  `c <id> <preempt>` op with the target swapped into current (the
-  same swap-in discipline as the task row's `d`).
+  leg (dead) + rcu_tasks_qs (the faithful CONFIG_TASKS_RCU=y
+  holdout macro of rcupdate.h:183 over the env task field, which
+  is never set — the flavor itself is separately tracked). The
+  harness calls this under the
+  `c <id> <preempt> <cpu>` op with the target swapped into current
+  (the same swap-in discipline as the task row's `d`) and the
+  given cpu activated.
 - `rcu_preempt_ctxt_queue` (:162-288): blkd_state = (gp_tasks?
   GP_TASKS:0)+(exp_tasks? EXP_TASKS:0)+(qsmask&grpmask?
   GP_BLKD:0)+(expmask&grpmask? EXP_BLKD:0); the decision table
@@ -99,9 +102,12 @@ check ONLY if forceable; else keep as witness).
   list_add/list_del_init run real code).
 - rdp gains `int defer_qs_pending` (env 0; DEFER_QS_PENDING/
   DEFER_QS_IDLE frozen consts).
-- The `c <id> <preempt>` op: swap-in current, run the FROZEN
-  rcu_note_context_switch(preempt=bb) for the acting cpu 0
-  (the harness's rdp), restore. Bounds like d.
+- The `c <id> <preempt> <cpu>` op: swap-in current, activate cpu
+  (the Q/S discipline — the post-op sync resets the acting cpu, so
+  the cpu TRAVELS with the op; probe finding: a cpu-less c would
+  always run on cpu0), run the FROZEN
+  rcu_note_context_switch(preempt) for that rdp, sync back,
+  restore. cpu defaults to 0. Bounds like d.
 - The R record GAINS the blocked-node column:
   `R <id> <nesting> <s-hex> <b> <nq> <eh> <mb> <iscur> <blknode>`
   (`-` when NULL, `n0` when == the root rnp — a pointer fact
@@ -133,7 +139,28 @@ task dump line: this is the recorded grammar extension; the
 first run regenerates the C dump from the new harness — the
 M-B.30 precedent for O-line extensions).
 
-Scenarios (predictions FIRST, then run):
+Scenarios (predictions FIRST, then run). PROBE-TIME CORRECTIONS
+(C-only probes at this commit, before any scenario was written —
+recorded because they change predictions):
+
+- BOOT-MODEL FACT: the GP boot model's kthread is cpu0, so at `G`
+  (rcu_gp_init) cpu0's QS is pre-recorded: qsmask = 1110. cpu0's
+  qsmask bit is NEVER set during a GP → a task blocking on cpu0
+  computes blkd_state 0 (HEAD add, gp_tasks NOT armed). The
+  GP-blocking scenarios therefore run the reader on cpu1..3
+  (`c 0 1 1`), with the two-Q discipline visible: the first Q on
+  the reader's cpu re-arms norm (note_gp_changes), the second
+  clears + reports; gp_tasks stays armed throughout.
+- `E` during a GP (even pre-existing in corpus-gp) sets
+  gp_flags |= RCU_GP_FLAG_FQS via the frozen __call_rcu_common —
+  not an M-B.32 observable (unchanged leg; probes confirmed).
+- Boost-leg observability: the frozen !RCU_BOOST initiate_boost
+  stub only drops the lock, so the force_qs_rnp boost `continue`
+  is machine-invisible; the DISTINGUISHING fact is that the old
+  g_boost seam would have exit-3'd the scenario — a boost-leg
+  scenario now exits 0.
+
+Scenarios:
 - task-block-basic: B 2; v v; c 0 1 → blocked=1 blknode=n0,
   nesting stays 2, list has 1 entry, gp_tasks 0 (no GP),
   cpu0 no_qs.norm cleared by the note's rcu_qs (P visible);
@@ -141,24 +168,26 @@ Scenarios (predictions FIRST, then run):
   the blocked leg delins, blknode → `-`, gp_tasks stays 0.
   PREDICTION P1: the special() call no longer panics/exits-3 —
   the whole path runs and the roster returns to (0, 0x0, -).
-- task-block-spans-gp: B 2; v; G (GP1, qsmask 1111); c 0 1 →
-  blkd_state = GP_BLKD → list_add_TAIL + gp_tasks := the entry
-  (P col7 0→1, FIRST visible gp_tasks); Q 1 0 Q 2 0 Q 3 0 +
-  cpu0's pair is NOT possible (its norm bit... cpu0 was
-  qs-reported by the note's rcu_qs — but note_gp_changes
-  REARMS: the design's two-Q discipline — cpu0 Q pair still
-  owed); C → ret 0 (blocked_readers gate); E 0 (enqueue INSIDE
-  the blocked reader: joins... PREDICTION P2: the cb lands in
-  NEXT with stamp gp_seq+? — observed, never asserted);
-  u → unblocks: gp_tasks 1→0, blocked cleared, then Q 0 x
-  (pair), C → ret 1 GP DONE. The GP spans the reader AND the
-  enqueue.
-- task-block-boost-force: a blocked task whose node fully QSes,
-  then F: force_qs_rnp reaches the `qsmask==0 && !empty blkd`
-  leg → the FROZEN !RCU_BOOST rcu_initiate_boost (the g_boost
-  seam retires); PREDICTION P3: n_force_qs++ (P), gp_flags bit
-  cleared as usual, no boost observable (the stub only
-  unlocks).
+- task-block-spans-gp: B 2; W -10000; E 0; G (GP1: gp_seq 0→1,
+  qsmask 1110); v v; c 0 1 1 → cpu1 grpmask 2, qsmask&2 ≠ 0 →
+  blkd_state GP_BLKD → list_add_TAIL + gp_tasks := the entry
+  (P gp_tasks column 0→1 — FIRST visible gp_tasks); note's rcu_qs
+  clears cpu1's norm (P visible); E 1 (enqueue INSIDE the blocked
+  reader: joins... PREDICTION P2: the cb lands in NEXT with stamp
+  gp_seq+? — observed, never asserted; the K record is new with
+  this commit); Q 1 Q 1 Q 2 Q 2 Q 3 Q 3 → qsmask 1110→0 (two-Q
+  discipline per cpu; gp_tasks STAYS 1); C → GP1 does NOT DONE
+  (blocked_readers gate, ret 0); u u → outermost unlock runs the
+  special/irqrestore blocked leg: gp_tasks 1→0, s→0, blocked→0,
+  and rcu_report_unblock_qs_rnp (all CPUs QSed, no blocked
+  readers left) → rcu_report_qs_rsp → gp_flags |= FQS (P column).
+  The GP spans the reader AND the enqueue.
+- task-block-boost-force: folded into task-block-spans-gp: the F
+  op after qsmask reaches 0 (gp_tasks still armed) walks
+  force_qs_rnp's blocked-readers leg into the FROZEN !RCU_BOOST
+  rcu_initiate_boost stub. PREDICTION P3: n_force_qs++ and the
+  FQS flag cleared, no other machine change (the stub only
+  unlocks); the old harness would have exit-3'd here.
 - task-switch-no-block: c on a NON-reader → the deferred_qs
   leg: need false, depth 0, no clear (depth==0) → P reds
   unchanged (the machine note... rcu_qs STILL runs — PREDICTION

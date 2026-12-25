@@ -1,0 +1,112 @@
+M-B.32 Commit A (C-side frozen-family graft) — evidence 2026-12-25
+HEAD at scope: 88a704b. C harness (tools/oracle/rcu) graft of the
+blocked-reader family; Rust untouched (mirror lands with Commit B).
+
+== 1. Four-corpus byte-identity vs the HEAD(88a704b)-built binary ==
+(/tmp/opencode/m29/base-m32 = git show HEAD: oracle_main.c+generate_oracle.py, built with HEAD's flags)
+  corpus: IDENTICAL (8724 lines), both binaries exit 0
+  corpus-gp: IDENTICAL (1386 lines), both binaries exit 0
+  corpus-xa: IDENTICAL (740 lines), both binaries exit 0
+  corpus-task: IDENTICAL (162 lines), both binaries exit 0
+
+== 2. Full run.sh (new binary) ==
+DIFF-PASS[corpus]: 8724 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-gp]: 1386 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-xa]: 740 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-task]: 162 dump lines identical (x8 repeats)
+gcc: no new warning classes (5 vs 6 at baseline; frozen-fragment
+env-dead-leg warnings pre-exist).
+
+== 3. C-only wiring probes (docs/design/rcu-reader-block.md §3) ==
+probe-m32f (B 2; W -10000; E 0; G; v v; S 1 0; c 0 1 1; E 1;
+Q 1 x2; Q 2 x2; Q 3 x2; F; C; u u), exit 0, warn 0:
+  c:  R0 s=0x00000001 blocked=1; P gp_tasks 0->1 (GP_BLKD tail-queue);
+      cpu1 cpu_no_qs.s 1->0 (note's rcu_qs)
+  E 1: gp_flags |= FQS (frozen __call_rcu_common leg — predates
+      M-B.32, observed in corpus-gp baselines)
+  Q pairs: qsmask 1110 -> 1100 -> 1000 -> 0; gp_tasks stays 1;
+      first Q re-arms cpu1 norm, second clears (two-Q discipline)
+  F : n_force_qs 0->1, FQS flag cleared; the force_qs_rnp
+      blocked-readers leg runs the FROZEN !RCU_BOOST initiate_boost
+      stub (the OLD g_boost seam would have exit-3'd: the
+      distinguishing fact)
+  C : GP1 NOT completed (gp_seq stays 1) — blocked_readers gate
+  u u: special+irqrestore blocked leg: s 0x1->0, blocked 1->0,
+      gp_tasks 1->0 via rcu_next_node_entry(NULL),
+      rcu_report_unblock_qs_rnp (qsmask==0, none blocked) ->
+      rcu_report_qs_rsp -> gp_flags |= FQS (0->2), gp_wake_seq 0
+probe-m32c (no GP): head-add, blocked bit round-trips, exit 0.
+probe-m32e (reader on cpu0): blkd_state 0 -> head add, gp_tasks NOT
+armed (GP boot model QSes cpu0 at GP init: qsmask=1110) — recorded
+as a boot-model fact correcting the §3 predictions.
+
+== 4. Mutation probe ==
+Removed activate_cpu from the c op -> probe-m32f: gp_tasks NEVER
+armed (DETECTED). Reverted; probe dump + all four corpora restored
+byte-identical (cmp clean).
+
+== 5. Config fidelity ==
+Pinned defconfig-20261217T021654Z: CONFIG_PREEMPT_RCU=y,
+CONFIG_PREEMPT_COUNT=y (run.sh -D flags added), CONFIG_RCU_BOOST
+absent (!BOOST stub), CONFIG_TASKS_RCU=y (rcu_tasks_qs = the
+holdout macro of rcupdate.h:183 over the never-set env field).
+
+== 6. probe-m32f full dump ==
+# scenario-task probe-blkd-full
+R 0 0 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 0 0 0 0 0 15 0 0 0 0 0 0 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 0 10 0 0 0
+R 0 0 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 0 0 0 0 0 15 0 0 0 0 0 0 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 0 10 0 -10000 0
+R 0 0 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 0 0 4 0 0 15 0 1 0 0 0 0 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 0 10 0 -10000 0
+R 0 0 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 0 0 4 1 0 0 1 4 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 0 10 0 -10000 0
+R 0 1 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 0 0 4 1 0 0 1 4 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 0 10 0 -10000 0
+R 0 2 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 0 0 4 1 0 0 1 4 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 0 10 0 -10000 0
+R 0 2 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 0 0 4 1 0 0 1 4 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 10 0 -10000 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 1 0 4 1 0 0 1 4 0 0 0 1 0 0 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 10 0 -10000 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 1 2 4 1 0 0 1 4 0 0 0 1 0 0 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 14 15 15 1 2 4 1 0 0 1 4 0 0 0 1 1 4 1 1 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 12 15 15 1 2 4 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 0 0 0 1 0 1 0 0 0 1 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 12 15 15 1 2 4 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 1 1 0 1 0 0 0 1 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 8 15 15 1 2 4 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 0 0 0 1 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 8 15 15 1 2 4 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 1 1 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 0 15 15 1 2 4 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 0 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 0 15 15 1 0 6 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 0 0 1 10000 0 2 0
+R 0 2 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 0 15 15 1 0 6 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 0 0 1 10000 0 2 0
+R 0 1 0x00000001 1 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 0 15 15 1 0 6 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 0 0 1 10000 0 2 0
+R 0 0 0x00000000 0 0 0 0 1
+R 1 0 0x00000000 0 0 0 0 0
+P 1 1 4 0 15 15 0 2 6 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 0 0 1 10000 0 2 0

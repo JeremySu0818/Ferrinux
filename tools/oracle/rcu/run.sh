@@ -30,7 +30,14 @@ echo "== compile (frozen fragments + harness) =="
 # fragments under corpus-xa branch on it; the legacy corpora never
 # read the multi-slot legs, so the flag is inert for them — the
 # M-B.30 legacy byte-identity check proves it).
-gcc -std=gnu11 -O1 -g -Wall -DCONFIG_XARRAY_MULTI=1 \
+# CONFIG_PREEMPT_RCU=1 + CONFIG_PREEMPT_COUNT=y are the pinned
+# config (M-B.32: report_unblock_qs_rnp's WARN guard needs the
+# former; the latter selects rcu_core's live deferred-QS leg —
+# the M-B.32 four-corpus byte-identity check proves the legacy
+# grammars observe the same either way).
+gcc -std=gnu11 -O1 -g -Wall \
+	-DCONFIG_XARRAY_MULTI=1 -DCONFIG_PREEMPT_RCU=1 \
+	-DCONFIG_PREEMPT_COUNT=1 \
 	-o "$OUT/oracle_bin" -I "$OUT" "$HERE/oracle_main.c" \
 	2> "$OUT/gcc-warnings.txt"
 if [ -s "$OUT/gcc-warnings.txt" ]; then

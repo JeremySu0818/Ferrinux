@@ -104,7 +104,7 @@
  *    (resched_cpu, the force_qs_rnp rsmask leg — unreachable with
  *    tick_nohz_full_cpu=false, cbovld=false and jiffies 0),
  *    g_irq_work (irq_work_queue_on, the recheck iw leg — ffmask is
- *    never set), g_boost (rcu_initiate_boost — empty blkd_tasks),
+ *    never set),
  *    g_nocb,
  *    g_poll_new (start_poll_synchronize_rcu — the
  *    sr-pool-exhaustion leg, unreachable with an empty pool),
@@ -129,11 +129,18 @@
  *    rcu_cpu_notify CPU_STARTING effect, applied in reset_scenario_gp
  *    ONLY; the legacy corpus keeps the static-zero pre-rcu_init
  *    premise of the enqueue slice).
- *  - Blocked readers (CONFIG_PREEMPT_RCU=y machinery): blkd_tasks is
- *    the static EMPTY list (no task ever blocks inside a read-side
- *    crit sect until the reader increment, design §7 G-2/G-3); the
- *    FROZEN rcu_preempt_has_tasks/blocked_readers_cgp/
- *    check_blocked_tasks run real code over it.
+ *  - Blocked readers (CONFIG_PREEMPT_RCU=y machinery, LIVE from
+ *    M-B.32, docs/design/rcu-reader-block.md): blkd_tasks is the
+ *    real queue — rcu_note_context_switch (the c op) enqueues the
+ *    swapped-in current via the FROZEN rcu_preempt_ctxt_queue
+ *    decision table, rcu_read_unlock_special +
+ *    rcu_preempt_deferred_qs_irqrestore +
+ *    rcu_report_unblock_qs_rnp dequeue and may report the QS
+ *    through the frozen report_rsp/report_rnp; force_qs_rnp's
+ *    blocked-readers leg calls the FROZEN !RCU_BOOST
+ *    rcu_initiate_boost stub. The FROZEN
+ *    rcu_preempt_has_tasks/blocked_readers_cgp/check_blocked_tasks
+ *    keep running real code over the (now possibly non-empty) list.
  *  - M-B.31 (the task row, docs/design/task-rcu-state.md): the
  *    corpus-task grammar adds the per-task reader state — the
  *    task_struct sched.h:951-954 field block over a 4-task pool
@@ -142,9 +149,11 @@
  *    __rcu_read_unlock pair), j (switch current), d (frozen
  *    rcu_preempt_depth_set on the swapped-in current), p (script
  *    the union word), B <n> boot; the R roster record + the P
- *    machine record after every op. Fail-loud: g_special_calls
- *    (rcu_read_unlock_special, the G-3 machinery — no pinned
- *    special-bit writer exists yet, so it stays unreachable).
+ *    machine record after every op. M-B.32 adds the c op (the FROZEN
+ *    rcu_note_context_switch on the swapped-in current, activating
+ *    the op's cpu) and retires
+ *    the g_special_calls seam (the special/deferred-QS machinery is
+ *    frozen fragments now).
  */
 
 #include <stdint.h>
@@ -224,6 +233,12 @@ static int g_warn_count; /* WARN_ON_ONCE sites warned (per-site ONCE) */
 	do {                                                                   \
 		(void)(x);                                                     \
 	} while (0)
+/* compiler.h: the SCOPED variant asserts between acquire/release —
+ * same observation-only no-op (M-B.32 rcu_preempt_ctxt_queue). */
+#define ASSERT_EXCLUSIVE_WRITER_SCOPED(x)                                    \
+	do {                                                                   \
+		(void)(x);                                                     \
+	} while (0)
 #define raw_lockdep_assert_held_rcu_node(rnp) ((void)0)
 #define rcu_lockdep_assert_cblist_protected(rdp) ((void)0)
 #define lockdep_assert_cpus_held() ((void)0)
@@ -243,10 +258,21 @@ static inline void mem_dump_obj(void *obj) { (void)obj; }
 #define trace_rcu_quiescent_state_report(...) ((void)0)
 #define trace_rcu_this_gp(...) ((void)0)
 #define trace_rcu_unlock_preempted_task(...) ((void)0)
+#define trace_rcu_preempt_task(...) ((void)0) /* M-B.32 note/ctxt_queue */
 #define trace_rcu_utilization(...) ((void)0)
 #define trace_rcu_batch_start(...) ((void)0)
 #define trace_rcu_batch_end(...) ((void)0)
 #define trace_rcu_invoke_callback(...) ((void)0)
+/* rcupdate.h:183-187+197 (CONFIG_TASKS_RCU=y in the pin): the
+ * RCU-tasks flavor hook over the env task field — rcu_tasks_holdout
+ * is never set (no tasks-RCU GP ever starts in this harness: a
+ * separate flavor, tracked obligation), so the store leg is
+ * unreachable and the hook records nothing. */
+#define rcu_tasks_qs(t, preempt)                                           \
+	do {                                                                 \
+		if (!(preempt) && READ_ONCE((t)->rcu_tasks_holdout))         \
+			WRITE_ONCE((t)->rcu_tasks_holdout, false);           \
+	} while (0)
 
 typedef struct { int counter; } atomic_t;
 #define ATOMIC_INIT(v) { .counter = (v) }
@@ -317,6 +343,8 @@ static inline void tick_dep_clear_cpu(int c, int d) { (void)c; (void)d; }
 			    * reaches a dump; timer.c's enum) */
 #define in_irq() false
 #define in_hardirq() false
+#define in_nmi() false           /* the acting context is never an NMI
+				  * (rcu_read_unlock_special's early-out) */
 struct task_struct; /* forward (the real definition is below) */
 /* G-4b: the ONLY rcu_do_batch consumer is the R op (a softirq
  * DISPATCH of rcu_core), so in_serving_softirq() is the recorded
@@ -357,6 +385,9 @@ static int g_iv[ITRACE], g_iv_fn[ITRACE], g_iv_n;
 	})
 #define __latent_entropy /* codegen annotation (the frozen rcu_core) */
 #define raise_softirq(v) do { (void)(v); g_si_pending = 1; } while (0)
+/* softirq.h: the _irqoff variant is the same raise with the caller
+ * already at irqs-off (M-B.32: rcu_read_unlock_special's inert leg). */
+#define raise_softirq_irqoff(v) raise_softirq(v)
 #define cpu_online(c) (true)     /* the acting cpu is always online */
 #define smp_load_acquire(p) (*(p)) /* the env acquire load (single
 				    * threaded: the value is the
@@ -555,6 +586,30 @@ static inline void swake_up_one(void *w) { (void)w; }
 struct list_head { struct list_head *next, *prev; };
 static inline void INIT_LIST_HEAD(struct list_head *h) { h->next = h; h->prev = h; }
 static inline int list_empty(const struct list_head *h) { return h->next == h; }
+/* list.h (M-B.32): the blocked-readers queue ops — real code over
+ * the live blkd_tasks list (was the static-empty list). */
+static inline void __list_add(struct list_head *newp,
+			      struct list_head *prev, struct list_head *next)
+{
+	next->prev = newp;
+	newp->next = next;
+	newp->prev = prev;
+	prev->next = newp;
+}
+static inline void list_add(struct list_head *newp, struct list_head *head)
+{
+	__list_add(newp, head, head->next);
+}
+static inline void list_add_tail(struct list_head *newp, struct list_head *head)
+{
+	__list_add(newp, head->prev, head);
+}
+static inline void list_del_init(struct list_head *entry)
+{
+	entry->next->prev = entry->prev;
+	entry->prev->next = entry->next;
+	INIT_LIST_HEAD(entry);
+}
 struct llist_node { struct llist_node *next; };
 struct llist_head { struct llist_node *first; };
 #define llist_add(newp, head)                                                \
@@ -899,6 +954,24 @@ union rcu_noqs {
 #define RCU_SCHEDULER_INACTIVE 0
 static int rcu_scheduler_active = RCU_SCHEDULER_INACTIVE;
 
+struct task_struct;
+/* linux/rtmutex_types.h env layout. CONFIG_RCU_BOOST is unset (the
+ * grace config): only the IS_ENABLED(CONFIG_RCU_BOOST) COMPILE-DEAD
+ * legs of the frozen rcu_preempt_deferred_qs_irqrestore mention
+ * these (the boost half is a separate config — never reachable). */
+struct rt_mutex_base { struct task_struct *owner; };
+struct rt_mutex { struct rt_mutex_base rtmutex; };
+static inline struct task_struct *rt_mutex_owner(struct rt_mutex_base *m)
+{ return m->owner; }
+static inline void rt_mutex_futex_unlock(struct rt_mutex_base *m) { (void)m; }
+/* tree_plugin.h:128-131 — the rcu_preempt_ctxt_queue decision-table
+ * flags (the defines sit ABOVE the function, so the fragment does not
+ * carry them). */
+#define RCU_GP_TASKS	0x8
+#define RCU_EXP_TASKS	0x4
+#define RCU_GP_BLKD	0x2
+#define RCU_EXP_BLKD	0x1
+
 struct rcu_node {
 	unsigned long gp_seq;      /* tree.h:46 */
 	unsigned long gp_seq_needed; /* :47 */
@@ -907,6 +980,10 @@ struct rcu_node {
 	unsigned long rcu_gp_init_mask; /* :55 */
 	unsigned long qsmaskinit;  /* :56-59 */
 	unsigned long qsmaskinitnext; /* :60 */
+	unsigned long expmask;     /* :60 — never set (no expedited
+				    * GP: the sync_exp_done /
+				    * needs_exp / ctxt_queue legs
+				    * read it as 0) */
 	unsigned long ffmask;      /* :76 (the FQS recheck iw-leg mask;
 				    * never set without a forward-progress
 				    * CPU — inert here) */
@@ -920,9 +997,16 @@ struct rcu_node {
 	int fqslock;               /* :128 (the FQS funnel lock; the
 				    * env locks always succeed) */
 	struct rcu_node *parent;   /* :85 */
-	struct list_head blkd_tasks; /* :86-89 — the static empty list */
-	struct list_head *gp_tasks;  /* :90-93 */
+	struct list_head blkd_tasks; /* :86-89 — live queue (M-B.32:
+				      * blocked readers enqueue real
+				      * rcu_node_entry links) */
+	struct list_head *gp_tasks;  /* :90-93 — LIVE from M-B.32 on */
 	struct list_head *exp_tasks; /* :94-98 — always NULL (no expedited GP) */
+	struct list_head *boost_tasks; /* :102-107 — never armed
+					* (CONFIG_RCU_BOOST unset): the
+					* IS_ENABLED dead legs compile
+					* against it */
+	struct rt_mutex boost_mtx; /* :110-112 — same compile-only use */
 };
 
 static struct rcu_state_env {
@@ -1011,6 +1095,16 @@ struct rcu_data {
 	unsigned long rcu_iw_gp_seq; /* the deferred_qs irq_work gp_seq */
 	bool rcu_iw_pending;       /* tree.h:268 (the FQS recheck iw leg) */
 	struct irq_work rcu_iw;    /* tree.h:267 (the queued item) */
+	struct irq_work defer_qs_iw; /* tree.h:205 (the unlock_special
+				      * irq_work leg — inert: the call
+				      * site sits inside the dead
+				      * preempt_bh/irqs-off branch) */
+	int defer_qs_pending;      /* tree.h:206 (M-B.32: the consts +
+				    * rcu_defer_qs_clear are FROZEN;
+				    * the SET legs in
+				    * rcu_read_unlock_special are
+				    * env-inert, so this stays IDLE —
+				    * the CLEAR leg runs for real) */
 	int watching_snap;         /* tree.h:221 (the G-4a FQS snapshot) */
 	unsigned long rcu_onl_gp_seq;  /* tree.h (the recheck's offline
 					* WARN record — unreachable leg) */
@@ -1109,44 +1203,45 @@ static int g_sr_put, g_queue_work, g_exp_report, g_dump_blkd;
  * qsmask==0 blocked-readers leg) — all unreachable under the pinned
  * env constants (tick_nohz_full_cpu=false, cbovld=false, jiffies 0,
  * ffmask=0, empty blkd_tasks). */
-static int g_resched, g_irq_work, g_boost;
-/* M-B.31 (task row) fail-loud leg: rcu_read_unlock_special
- * (tree_plugin.h:751 — the rnp->blkd_tasks / boost / wake half: the
- * GRACE row's G-3 obligation, docs/design/task-rcu-state.md §1).
- * Unreachable under the corpus-task discipline: NO pinned writer of
- * a special bit exists before the G-2/G-3 blocking machinery (the
- * only in-line setter is the compile-out RCU_STRICT leg), so the
- * frozen __rcu_read_unlock's `s != 0` call guard never holds; the
- * `p` op scripts the word for the UNION-VIEW records only, never
- * with an unlock-to-0 while non-zero. Any sighting exits 3 — the
- * alternative (silently dropping the rnp/boost/wake legs) is the
- * forbidden failure. */
-static int g_special_calls;
-static void rcu_read_unlock_special(struct task_struct *t)
-{
-	(void)t;
-	g_special_calls++;
-}
-/* G-4b fail-loud legs: the PREEMPT_RCU deferred-QS inner body (the
- * per-task machinery is G-2/G-3), the rcuc-kthread raise alternative
+static int g_resched, g_irq_work;
+/* M-B.31's g_special_calls seam RETIRED in M-B.32: the FROZEN
+ * rcu_read_unlock_special (tree_plugin.h:751) is a fragment below,
+ * calling the frozen deferred_qs_irqrestore/report_unblock_qs_rnp
+ * family (docs/design/rcu-reader-block.md §1). */
+/* G-4b fail-loud legs: the rcuc-kthread raise alternative
  * (use_softirq=true at boot) and show_rcu_gp_kthreads (the dead
- * !CONFIG_PROVE_RCU stall path's tail). */
+ * !CONFIG_PROVE_RCU stall path's tail). The deferred-QS stubs of
+ * this family retired in M-B.32 (the frozen rcu_defer_qs_clear +
+ * rcu_preempt_deferred_qs_irqrestore); set_need_resched_current
+ * stays as a witness — its call site is the inert preempt_bh /
+ * irqs-off branch of rcu_read_unlock_special. */
 static int g_dqs, g_kthread, g_show_stalls, g_stall_print;
-static void set_need_resched_current(void) { g_dqs++; } /* frozen
-	* rcu_core's dead else-leg (need_deferred_qs is env-false) */
-static void rcu_defer_qs_clear(struct rcu_data *rdp)
-{
-	(void)rdp;
-	g_dqs++; /* reachable only with rcu_preempt_depth() > 0 —
-		  * the env depth is 0 */
-}
-static void rcu_preempt_deferred_qs_irqrestore(struct task_struct *t,
-					       unsigned long flags)
-{
-	(void)t; (void)flags;
-	g_dqs++; /* the PREEMPT_RCU deferred-QS machinery: G-2/G-3
-		 * (per-task rcu_read_lock nesting) */
-}
+/* tree.c:192 (module param, never written here) + io.h busy-wait:
+ * referenced only from the IS_ENABLED(CONFIG_RCU_STRICT_GRACE_PERIOD)
+ * COMPILE-DEAD leg of rcu_preempt_deferred_qs_irqrestore. */
+static int rcu_unlock_delay;
+#define udelay(x) ((void)(x))
+static void set_need_resched_current(void) { g_dqs++; } /* witness
+	* (not retired): with the PINNED CONFIG_PREEMPT_COUNT=y the
+	* frozen rcu_core's FIRST leg is live (rcu_preempt_deferred_qs
+	* on every core), gated by rcu_preempt_need_deferred_qs —
+	* false while every actor has s == 0 or depth != 0; a
+	* scripted p-word with a following core op would sight this
+	* (exit 3, loud). */
+/* M-B.32: the tree.h:299 rcu_defer_qs_clear + the DEFER_QS_* consts
+ * are FROZEN fragments (rdp->defer_qs_pending is a live field; the
+ * SET legs in rcu_read_unlock_special stay env-inert so the CLEAR
+ * leg sees IDLE, but the early-out comparison and the
+ * preempt_deferred_qs clear run real code). Includes here: the
+ * frozen rcu_preempt_deferred_qs below calls rcu_defer_qs_clear. */
+#include "frag_defer_qs_consts.h"
+#include "frag_defer_qs_clear.h"
+/* The FROZEN rcu_preempt_deferred_qs_irqrestore fragment is included
+ * with its family below; rcu_preempt_deferred_qs (also below) calls
+ * it first. */
+static notrace void
+rcu_preempt_deferred_qs_irqrestore(struct task_struct *t,
+				   unsigned long flags);
 static void invoke_rcu_core_kthread(void) { g_kthread++; } /* dead:
 	* use_softirq=true (no RCU_BOOST) */
 /* G-4c stall printers (tree_stall.h): FAIL-LOUD witnesses — frozen
@@ -1216,14 +1311,14 @@ static void irq_work_queue_on(struct irq_work *w, int cpu)
 {
 	(void)w; (void)cpu; g_irq_work++;
 }
-/* tree_plugin.h !RCU_BOOST rcu_initiate_boost (drops the lock the
- * caller holds) — unreachable with the static-empty blkd_tasks. */
-static void rcu_initiate_boost(struct rcu_node *rnp,
-			       unsigned long flags)
-{
-	(void)flags; g_boost++;
-	raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
-}
+/* M-B.32: the g_boost fail-loud seam RETIRED — the FROZEN
+ * !CONFIG_RCU_BOOST rcu_initiate_boost (tree_plugin.h:1386 — the
+ * config-pinned #else stub: just drop the lock the caller holds)
+ * now runs; force_qs_rnp's `qsmask == 0 &&
+ * rcu_preempt_blocked_readers_cgp(rnp)` leg is
+ * reachable with a blocked reader on a fully-QSed node. Included
+ * before frag_force_qs_rnp.h below. */
+#include "frag_initiate_boost_off.h"
 static int g_note_gp; /* note_gp_changes CALLS IN (the dump column —
 		       * the stub counter's semantics, kept via the
 		       * entry wrapper below) */
@@ -1257,6 +1352,13 @@ static void dump_blkd_tasks(struct rcu_node *n, int count)
 static void rcu_report_exp_rdp(struct rcu_data *rdp)
 {
 	(void)rdp; g_exp_report++;
+}
+/* The expedited family stays unreachable (no expedited GP): the
+ * irqrestore empty_exp leg that calls this is env-dead
+ * (sync_rcu_exp_done is env-true: exp_tasks NULL, expmask 0). */
+static void rcu_report_exp_rnp(struct rcu_node *rnp, bool wake)
+{
+	(void)rnp; (void)wake; g_exp_report++;
 }
 
 /* ---- the remaining frozen fragments ---- */
@@ -1353,6 +1455,21 @@ static void note_gp_changes(struct rcu_data *rdp)
 #include "frag_report_rsp.h"
 #include "frag_report_rnp.h"
 #include "frag_report_rdp.h"
+/* ====== M-B.32 (G-2/G-3): the blocked-reader family (docs/design/
+ * rcu-reader-block.md §1). Order: irqrestore's callees first
+ * (sync_rcu_exp_done, rcu_next_node_entry, report_unblock_qs_rnp —
+ * the latter's rcu_report_qs_rsp/rnp halves are the M-B.26 includes
+ * above), then irqrestore, then the unlock_special pair, then
+ * ctxt_queue + note_context_switch. All run single-node with
+ * exp_tasks == NULL and expmask == 0 (no expedited GP). ====== */
+#include "frag_sync_exp_done.h"
+#include "frag_preempt_next_node_entry.h"
+#include "frag_report_unblock_qs_rnp.h"
+#include "frag_deferred_qs_irqrestore.h"
+#include "frag_unlock_needs_exp_handling.h"
+#include "frag_read_unlock_special.h"
+#include "frag_preempt_ctxt_queue.h"
+#include "frag_note_context_switch.h"
 #include "frag_check_quiescent.h"
 #include "frag_gp_init.h"
 #include "frag_gp_cleanup.h"
@@ -1498,7 +1615,7 @@ static void zero_machines(void)
 	g_warn_count = 0;
 	g_note_gp = g_nocb = 0;
 	g_poll_new = g_sr_complete = g_sr_put = g_queue_work = 0;
-	g_exp_report = g_dump_blkd = g_resched = g_irq_work = g_boost = 0;
+	g_exp_report = g_dump_blkd = g_resched = g_irq_work = 0;
 	g_dqs = g_kthread = g_show_stalls = g_stall_print = 0;
 	g_si_pending = 0;
 	g_iv_n = 0;
@@ -2138,9 +2255,10 @@ int main(int argc, char **argv)
 		} else if (strcmp(op, "u") == 0) {
 			/* rcu_read_unlock() — the frozen
 			 * __rcu_read_unlock (tree_plugin.h:431); its
-			 * rcu_read_unlock_special call leg is the
-			 * g_special_calls seam (never reached under
-			 * the corpus discipline) */
+			 * rcu_read_unlock_special call leg runs the
+			 * FROZEN special + deferred-QS machinery
+			 * from M-B.32 on (early-out while the
+			 * special word is 0) */
 			__rcu_read_unlock();
 		} else if (strcmp(op, "j") == 0) {
 			/* the context-switch model: current := task a */
@@ -2163,14 +2281,38 @@ int main(int argc, char **argv)
 			g_cur_task = &g_task_pool[(int)a];
 			rcu_preempt_depth_set((int)bb);
 			g_cur_task = save;
+		} else if (strcmp(op, "c") == 0) {
+			/* rcu_note_context_switch(bb) for task a on
+			 * cpu c — the pinned function reads current
+			 * AND the acting rdp, so the model swaps
+			 * current in, activates cpu c (the Q/S
+			 * discipline; the post-op sync resets the
+			 * acting cpu, so the cpu travels with the
+			 * op), runs the FROZEN note, syncs back and
+			 * restores. cpu defaults to 0. */
+			if (a < 0 || a >= g_nr_tasks) {
+				fprintf(stderr, "c task out of range\n");
+				return 1;
+			}
+			if (c < 0 || c >= NUM_CPUS) {
+				fprintf(stderr, "c cpu out of range\n");
+				return 1;
+			}
+			struct task_struct *save = g_cur_task;
+
+			g_cur_task = &g_task_pool[(int)a];
+			activate_cpu((int)c);
+			rcu_note_context_switch(bb != 0);
+			sync_back();
+			g_cur_task = save;
 		} else if (strcmp(op, "p") == 0) {
-			/* env scripting of the union word (NO pinned
-			 * writer of a special bit exists at this
-			 * phase — the writers are the G-2/G-3 block
-			 * path; the corpus sets/clears ONLY for the
-			 * union-view records, never unlocking to 0
-			 * with the word non-zero (the seam
-			 * discipline)) */
+			/* env scripting of the union word (from
+			 * M-B.32 on the block path writes the
+			 * blocked bit for real; the corpus still
+			 * uses p ONLY for the union-view records —
+			 * unlocking with a scripted word now runs
+			 * the real special path, so scripted words
+			 * must keep the scenario coherent) */
 			if (a < 0 || a >= g_nr_tasks) {
 				fprintf(stderr, "p task out of range\n");
 				return 1;
@@ -2245,27 +2387,20 @@ int main(int argc, char **argv)
 		op_i++;
 	}
 	fclose(f);
-	if (g_special_calls) {
-		/* M-B.31: the rcu_read_unlock_special seam (G-3) was
-		 * reached — see its counter's comment. */
-		fprintf(stderr, "BAD: rcu_read_unlock_special seam=%d\n",
-			g_special_calls);
-		return 3;
-	}
 	if (g_nocb) {
 		fprintf(stderr, "BAD: nocb=%d\n", g_nocb);
 		return 3;
 	}
 	if (g_poll_new || g_sr_complete || g_sr_put ||
 	    g_queue_work || g_exp_report || g_dump_blkd ||
-	    g_resched || g_irq_work || g_boost || g_dqs || g_kthread ||
+	    g_resched || g_irq_work || g_dqs || g_kthread ||
 	    g_show_stalls || g_stall_print ||
 	    rcu_state.gp_wake_seq) {
 		fprintf(stderr,
-			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d boost=%d dqs=%d kth=%d stalls=%d print=%d wakeseq=%llu\n",
+			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d dqs=%d kth=%d stalls=%d print=%d wakeseq=%llu\n",
 			g_poll_new, g_sr_complete, g_sr_put,
 			g_queue_work, g_exp_report, g_dump_blkd,
-			g_resched, g_irq_work, g_boost, g_dqs,
+			g_resched, g_irq_work, g_dqs,
 			g_kthread, g_show_stalls, g_stall_print,
 			(unsigned long long)rcu_state.gp_wake_seq);
 		return 3;

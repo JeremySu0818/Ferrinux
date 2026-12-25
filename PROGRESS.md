@@ -68,7 +68,24 @@ rcu_read_unlock_special/deferred_qs_irqrestore/report_unblock_qs_rnp
 replacing the special+dqs+boost seams; grace-slice §7's G-2
 sketch names do NOT exist in this pin — superseded) + corpus
 grammar extension (c op, R blknode column, K record, E op) +
-predictions P1-P5: docs/design/rcu-reader-block.md. M-B.29 (G-4c) landed the tick,
+predictions P1-P5: docs/design/rcu-reader-block.md. Commit A (C side)
+LANDED (this commit): 11 frozen fragments (ctxt_queue decision table,
+note_context_switch, next_node_entry, deferred_qs_irqrestore,
+unlock_needs_exp_handling, read_unlock_special occ 1,
+report_unblock_qs_rnp, sync_exp_done, defer_qs consts+clear, the
+!RCU_BOOST initiate_boost stub), the g_special_calls/g_boost/dqs
+seams retired, live blkd_tasks + list ops, rdp.defer_qs_pending/
+defer_qs_iw, rnp expmask/boost mirror fields, rcu_tasks_qs faithful
+TASKS_RCU=y macro, -DCONFIG_PREEMPT_RCU=1 -DCONFIG_PREEMPT_COUNT=1
+(pinned config), c <id> <preempt> <cpu> op; all four corpora
+BYTE-IDENTICAL vs the HEAD-built binary (8724/1386/740/162,
+x8+diff-PASS); C-only probes recorded in rcu-reader-block.md §3
+(GP boot model QSes cpu0 at init — the reader blocks a GP only on
+cpu1..3; gp_tasks arms 0->1, C gated, unblock -> report_qs_rsp
+gp_flags |= FQS; boost leg old-exit3/new-exit0). Probe sensitivity
+verified (activation-removal DETECTED, reverted). Commit B = the
+grammar extension (R blknode col, K record, E op, new scenarios) +
+the Rust mirror TOGETHER. M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction

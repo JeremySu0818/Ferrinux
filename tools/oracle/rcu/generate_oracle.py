@@ -68,6 +68,8 @@ KERN_SCBL_C = "kernel/rcu/rcu_segcblist.c"
 TREE_C = "kernel/rcu/tree.c"
 TREEP_H = "kernel/rcu/tree_plugin.h"
 TREE_STALL_H = "kernel/rcu/tree_stall.h"
+TREE_H = "kernel/rcu/tree.h"
+TREE_EXP_H = "kernel/rcu/tree_exp.h"
 # M-B.30 (G-4d(i)) xarray-under-test sources (the SAME anchors as
 # tools/oracle/xarray/generate_oracle.py — one machine, one harness).
 XA_H = "include/linux/xarray.h"
@@ -464,6 +466,45 @@ FRAGMENTS = [
     # runs the reader pair, so the legacy corpora are unchanged).
     ("rcu_preempt_depth_macro", "line", "#define rcu_preempt_depth()",
      0, RUPDATE_H, None, "rcu_read_lock_nesting"),
+    # ====== M-B.32 (G-2/G-3): the blocked-reader machinery =======
+    # (docs/design/rcu-reader-block.md §1. The !RCU_BOOST
+    # initiate_boost stub replaces the g_boost fail-loud; the
+    # deferred-QS family + rcu_read_unlock_special replace the
+    # g_dqs/g_special seams; the report_rsp half was ALREADY
+    # frozen (M-B.26) and is REUSED. All legs run single-node
+    # with expmask ≡ 0 / exp_tasks ≡ NULL (no expedited GP).)
+    ("defer_qs_consts", "span", "#define DEFER_QS_IDLE", 0, TREE_H,
+     "#define DEFER_QS_PENDING", None),
+    ("defer_qs_clear", "func",
+     "static inline void rcu_defer_qs_clear(struct rcu_data *rdp)", 0,
+     TREE_H, None, "defer_qs_pending"),
+    ("preempt_next_node_entry", "backfunc",
+     "rcu_next_node_entry(struct task_struct *t,",
+     0, TREEP_H, None, None),
+    ("sync_exp_done", "func",
+     "static bool sync_rcu_exp_done(struct rcu_node *rnp)", 0,
+     TREE_EXP_H, None, "expmask"),
+    ("report_unblock_qs_rnp", "backfunc",
+     "rcu_report_unblock_qs_rnp(struct rcu_node *rnp, unsigned long flags)",
+     0, TREE_C, None, "rcu_preempt_blocked_readers_cgp"),
+    ("deferred_qs_irqrestore", "backfunc",
+     "rcu_preempt_deferred_qs_irqrestore(struct task_struct *t, unsigned long flags)",
+     0, TREEP_H, None, "list_del_init"),
+    ("unlock_needs_exp_handling", "func",
+     "static bool rcu_unlock_needs_exp_handling(struct task_struct *t,",
+     0, TREEP_H, None, "expmask"),
+    ("read_unlock_special", "func",
+     "static void rcu_read_unlock_special(struct task_struct *t)", 1,
+     TREEP_H, None, "rcu_preempt_deferred_qs_irqrestore"),
+    ("preempt_ctxt_queue", "func",
+     "static void rcu_preempt_ctxt_queue(struct rcu_node *rnp, struct rcu_data *rdp)",
+     0, TREEP_H, None, "blkd_state"),
+    ("note_context_switch", "func",
+     "void rcu_note_context_switch(bool preempt)", 0, TREEP_H, None,
+     "rcu_preempt_ctxt_queue"),
+    ("initiate_boost_off", "func",
+     "static void rcu_initiate_boost(struct rcu_node *rnp, unsigned long flags)",
+     1, TREEP_H, None, "raw_spin_unlock_irqrestore_rcu_node"),
 ]
 
 # Synthetic completions for span fragments cut inside a conditional
@@ -506,7 +547,10 @@ def backfunc_start(lines, idx):
     """Step back over bare qualifier lines (the two-line
     `static void\\n__call_rcu_common(...)` signature)."""
     quals = {"static void", "static int", "static bool", "static long",
-             "void", "int", "bool", "long"}
+             "void", "int", "bool", "long",
+             # M-B.32: the two-line signatures of the frozen family.
+             "static struct list_head *", "static notrace void",
+             "static void __maybe_unused"}
     while idx > 0 and lines[idx - 1].strip() in quals:
         idx -= 1
     return idx
