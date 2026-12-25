@@ -108,7 +108,22 @@ replay; md5 e1e5f770); the interpreters' Stacked-Borrows
 global-accessor gap is PRE-EXISTING (M-B.30) and recorded as a
 future raw-provenance hardening obligation. Full record:
 docs/design/rcu-reader-block.md §5,
-docs/evidence/grace/m32-blocked-readers-b-20261225.log. M-B.29 (G-4c) landed the tick,
+docs/evidence/grace/m32-blocked-readers-b-20261225.log. M-B.33
+(the grace row's LAST input, G-4d(ii) the slub RcuQueue binding)
+SCOPE LANDED (this commit): docs/design/slub-rcuqueue-machine.md
+— the pin defers slub reclamation through the REAL call_rcu
+(slub.c:3070/:3090/:3566/:4149/:2713: seq_snap stamp, GP kick,
+DONE-gated rcu_do_batch quanta); today's binding is an injected-
+progress FIFO stub (C) + a non-stamp-gated RcuQueue model
+(rust/mm/slub/src/rcu.rs synchronize_rcu). Decision: replay the
+reclaim corpus shapes over the real machine in the rcu harness
+(E/R/G/C/Q/F already cover it; new slub-* corpus-task scenarios;
+G-2/G-3 x reclaim interaction = P3), upgrade the model to
+machine-faithful arithmetic with recorded (not absorbed) X-line
+divergences; escalation to a safe opaque-token rcu API recorded,
+not assumed. Predictions P1-P5 (quantum 10/10 split, stamp gate,
+blocked-reader slab extension, nested-enqueue batch, model
+parity). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -121,11 +136,11 @@ docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py grace kernel/rcu/tree_plugin.h:751-799 rust/kernel/rcu/src/gp.rs:2025-2058 rust/kernel/rcu/tests/oracle_dump_task.rs:318-345
+python3 tools/tests/context.py grace mm/slub.c:3548-3575 rust/mm/slub/src/rcu.rs:277-304 rust/mm/slub/tests/rcu_tests.rs:90-120
 ```
 
 Keep reclaim, discard and downstream gates open.
-Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources and the G-4d(i) xarray call_rcu end-to-end live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU reader machinery (the M-B.31 task row's per-task state landed underneath it); return when grace closes and the reclaim oracle reruns under it>. Grace closure
+Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources, the G-4d(i) xarray call_rcu end-to-end and the G-2/G-3 blocked-reader machinery (M-B.32) all live; the reader-spanning-enqueue retest is UNBLOCKED and IS the active M-B.33 unit (docs/design/slub-rcuqueue-machine.md)>. Grace closure
 needs the remaining G-4d consumer rechecks (the slub RcuQueue
 binding) — G-2/G-3 (the block-inside-read-side path +
 rcu_read_unlock_special) LANDED M-B.32 on the `task` row's
