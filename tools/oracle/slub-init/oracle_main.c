@@ -3672,7 +3672,11 @@ static void harness_dump_W(void)
 /* M-B.13f.4a — the bulk-record bound (the G/H count; the corpus
  * discipline: the seeds suffice — no OOM bulk). */
 #define ORACLE_BULK_MAX 256
-#define ORACLE_MAX_RECS 2048
+#define ORACLE_MAX_RECS 4096 /* harness storage (M-B.35: the reclaim
+			      * corpus's quantum scenarios outgrew
+			      * 2048; the pin's call chain has no
+			      * such bound — this is a static array,
+			      * not semantics). */
 #define ORACLE_NAME_MAX 64
 
 struct harness_alloc_rec {

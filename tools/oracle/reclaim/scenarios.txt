@@ -1890,3 +1890,1118 @@ T 0
 X
 X
 X
+
+# ---- M-B.35 recheck: MIXED-kind dispatch at the quantum ----
+# rc-quantum-carry/edge crossed the quantum with 13/11 HOMOGENEOUS
+# SheafNoBarn entries; the burst unit is all-Slab. The model picks
+# the callback per entry through a match on RcuKind, while the pin
+# carries the arm INSIDE the entry (rhp->func, tree.c rcu_do_batch)
+# — a wrong-arm dispatch survives both homogeneous shapes.
+# rc-quantum-mixed: ten proven sheaf rounds (one SheafNoBarn entry
+# each) on cpu 2, THEN the rc-bulk-defer-drain calibration LAST
+# (A 250 / H 200 on rcu120 = exactly TWO min_partial-gated Slab
+# deferrals — running it after the rounds keeps the rounds' D 2
+# dead-drains from touching any rcu120 sheaf, so NO uncontrolled
+# entries join). Predictions (docs/design/discard-recheck.md §4):
+# pending 12 at the first X; echoes X 10 / X 2 / X 0 — the first
+# batch runs the ten nobarn arms, the second BOTH rcu_free_slab
+# arms (FIFO: all sheaves enqueued before both slabs); the retired
+# full-drain reading predicts X 12 + X 0; a wrong-arm dispatch
+# diverges the Q/V/N end witnesses (a slab never buddy-returned or
+# a sheaf slot misfreed). Seeds are even-pfn order-0 (M-B.34 R-1
+# discipline: the harness no-merge fixture's precondition holds).
+S rc-quantum-mixed quantum-mixed
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+C rcu120 120 200 0 0 0 0
+B 3200 0 0
+B 3202 0 0
+B 3204 0 0
+B 3206 0 0
+B 3208 0 0
+B 3210 0 0
+B 3212 0 0
+B 3214 0 0
+B 3216 0 0
+B 3218 0 0
+B 3220 0 0
+B 3222 0 0
+B 3224 0 0
+B 3226 0 0
+B 3228 0 0
+B 3230 0 0
+B 3232 0 0
+B 3234 0 0
+B 3236 0 0
+B 3238 0 0
+B 3240 0 0
+B 3242 0 0
+B 3244 0 0
+B 3246 0 0
+B 3248 0 0
+B 3250 0 0
+B 3252 0 0
+B 3254 0 0
+B 3256 0 0
+B 3258 0 0
+B 3260 0 0
+B 3262 0 0
+B 3264 0 0
+B 3266 0 0
+B 3268 0 0
+B 3270 0 0
+B 3272 0 0
+B 3274 0 0
+B 3276 0 0
+B 3278 0 0
+B 3280 0 0
+B 3282 0 0
+B 3284 0 0
+B 3286 0 0
+B 3288 0 0
+B 3290 0 0
+B 3292 0 0
+B 3294 0 0
+B 3296 0 0
+B 3298 0 0
+B 3300 0 0
+B 3302 0 0
+B 3304 0 0
+B 3306 0 0
+B 3308 0 0
+B 3310 0 0
+B 3312 0 0
+B 3314 0 0
+B 3316 0 0
+B 3318 0 0
+B 3320 0 0
+B 3322 0 0
+B 3324 0 0
+B 3326 0 0
+B 3328 0 0
+B 3330 0 0
+B 3332 0 0
+B 3334 0 0
+B 3336 0 0
+B 3338 0 0
+B 3340 0 0
+B 3342 0 0
+B 3344 0 0
+B 3346 0 0
+B 3348 0 0
+B 3350 0 0
+B 3352 0 0
+B 3354 0 0
+B 3356 0 0
+B 3358 0 0
+T 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A rcu120 250
+H rcu120 200
+T 0
+X
+X
+X
+
+# ---- M-B.35 (probe-driven): kinds INTERLEAVED at the quantum ----
+# PROBE-DRIVEN ADDITION (probe-sensitivity discipline): the
+# batch-head-kind probe (every entry of a batch dispatches through
+# the batch's FIRST entry's kind) is DETECTED by rc-nested-advance
+# ALREADY (its 2-entry batch mixes Slab then SheafNoBarn — audit
+# correction R-1 in docs/design/discard-recheck.md §2: the crude
+# wrong-arm class is NOT corpus-inert), and the quantum-aligned
+# rc-quantum-mixed batches never mix kinds (the kind boundary IS
+# the quantum boundary: batch 1 = the 10 sheaves, batch 2 = the 2
+# slabs). A bug applying a kind shortcut only on QUANTUM-SIZED
+# batches (done > blimit — the "big batch fast path") survives
+# BOTH shapes. rc-quantum-interleave puts the kind transition
+# INSIDE a quantum-sized batch: five sheaf rounds, THEN the
+# rc-bulk A250/H200 (2 Slab deferrals; the following rounds' D 2
+# drains also retire rcu120 main-sheaf objects — every extra Slab
+# deferral it causes joins the queue AFTER both original slabs and
+# BEFORE the remaining sheaves), then five more rounds.
+# Predictions (recorded before the run): pending P in [12, 20] at
+# the first X (12 controlled + 0..8 drain-caused Slab deferrals);
+# echoes X 10 / X (P-10) / X 0; the first batch provably contains
+# sheaf entries, then slab entries, then sheaf entries (positions
+# 1..5 sheaves, 6.. 7+ slabs, tail sheaves). The big-batch kind-
+# shortcut probe is the witness this shape exists for. Even-pfn
+# seeds (M-B.34 R-1 discipline).
+S rc-quantum-interleave quantum-interleave
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+C rcu120 120 200 0 0 0 0
+B 3200 0 0
+B 3202 0 0
+B 3204 0 0
+B 3206 0 0
+B 3208 0 0
+B 3210 0 0
+B 3212 0 0
+B 3214 0 0
+B 3216 0 0
+B 3218 0 0
+B 3220 0 0
+B 3222 0 0
+B 3224 0 0
+B 3226 0 0
+B 3228 0 0
+B 3230 0 0
+B 3232 0 0
+B 3234 0 0
+B 3236 0 0
+B 3238 0 0
+B 3240 0 0
+B 3242 0 0
+B 3244 0 0
+B 3246 0 0
+B 3248 0 0
+B 3250 0 0
+B 3252 0 0
+B 3254 0 0
+B 3256 0 0
+B 3258 0 0
+B 3260 0 0
+B 3262 0 0
+B 3264 0 0
+B 3266 0 0
+B 3268 0 0
+B 3270 0 0
+B 3272 0 0
+B 3274 0 0
+B 3276 0 0
+B 3278 0 0
+B 3280 0 0
+B 3282 0 0
+B 3284 0 0
+B 3286 0 0
+B 3288 0 0
+B 3290 0 0
+B 3292 0 0
+B 3294 0 0
+B 3296 0 0
+B 3298 0 0
+B 3300 0 0
+B 3302 0 0
+B 3304 0 0
+B 3306 0 0
+B 3308 0 0
+B 3310 0 0
+B 3312 0 0
+B 3314 0 0
+B 3316 0 0
+B 3318 0 0
+B 3320 0 0
+B 3322 0 0
+B 3324 0 0
+B 3326 0 0
+B 3328 0 0
+B 3330 0 0
+B 3332 0 0
+B 3334 0 0
+B 3336 0 0
+B 3338 0 0
+B 3340 0 0
+B 3342 0 0
+B 3344 0 0
+B 3346 0 0
+B 3348 0 0
+B 3350 0 0
+B 3352 0 0
+B 3354 0 0
+B 3356 0 0
+B 3358 0 0
+T 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A rcu120 250
+H rcu120 200
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+D 2
+T 0
+X
+X
+X

@@ -1,0 +1,66 @@
+# M-B.35 mutation-probe evidence (rust/mm/slub/src/rcu.rs; every probe
+# applied to the working tree, run, then reverted by cp-backup +
+# copy-back; md5sum -c rust/mm/slub/src/rcu.rs OK after EVERY probe —
+# the file is byte-identical to the pre-probe backup at unit close,
+# production diff for this unit is ZERO).
+
+Backup: /tmp/opencode/m34/rcu35.probe-bak, md5s
+/tmp/opencode/m34/probe35-md5.txt. Corpora: 8-scenario =
+/tmp/opencode/m34/scenarios-8.txt (HEAD+rc-quantum-mixed), 9-scenario =
+the unit's scenarios.txt (+rc-quantum-interleave). Baselines:
+c-mixed.txt (5786), c-interleave.txt (7178).
+
+## P-A uniform wrong-arm — Slab entries through the sheaf body
+Mutation: RcuKind::Slab arm ->
+    rcu_free_sheaf_nobarn(state, model, zonelist, base_pfn as u32, cache_id)
+Result: DETECTED —
+    thread '<unnamed>' panicked at mm/slub/tests/slub_init_oracle_dump.rs:778:53
+    thread 'scenario_corpus_differential_dump' panicked at ...:829:10
+    test result: FAILED. 0 passed; 1 failed
+(9-scenario corpus; the panic is the loud failure — the slab's pfn is
+not a live sheaf id.)
+
+## P-B1 identity mutation — DISCARDED, not counted
+Mutation: `let head = kind;` then `match head` — semantically the
+ORIGINAL code (identity). It "survived" because it is not a mutation.
+Recorded so it is never counted as a probe result.
+
+## P-B2 UNCONDITIONAL batch-head kind — audit correction R-1
+Mutation: batch_head = pending[0].0 captured before the loop; every
+entry dispatches through the batch head's arm (payloads per-entry via
+coerce32/coerce64).
+Result: DETECTED on the 7-scenario HEAD corpus (/tmp/opencode/m34/
+scenarios-7.txt) — rc-nested-advance's 2-entry Slab+SheafNoBarn batch
+already catches the UNIFORM wrong-arm class. This corrected the
+design doc §2 claim (see docs/design/discard-recheck.md R-1): the
+class that SURVIVES everything is the conditional big-batch shortcut.
+
+## P-C BIG-BATCH kind shortcut (the interleave witness)
+Mutation: batch_head captured; `let use_head = done >
+DEFAULT_RCU_BLIMIT;` dispatch arm = batch head's kind iff use_head,
+else the entry's own (payloads always per-entry — the realistic
+"big-batch fast path" bug).
+Prediction BEFORE the run: VACUOUS on the 8-scenario corpus (every
+quantum-sized batch there is kind-ALIGNED: carry/edge homogeneous,
+mixed's kind boundary IS the quantum boundary; nested-advance's mixed
+batch has done=2 <= blimit so the condition shields it); DETECTED
+once rc-quantum-interleave puts a kind transition INSIDE a
+quantum-sized batch.
+Results: 8-scenario corpus — test ok AND dump byte-identical to
+c-mixed.txt: VACUOUS PREDICTION CONFIRMED (saved probe35C8.txt).
+9-scenario corpus — DETECTED:
+    thread '<unnamed>' panicked at mm/slub/tests/slub_init_oracle_dump.rs:778:53
+    test result: FAILED. 0 passed; 1 failed
+(Slab entries at batch positions 6.. dispatched through the
+SheafNoBarn arm.)
+
+## P-D FIFO order break — batch reversed
+Mutation: `state.rcu.pending[..done].reverse();` before the dispatch
+loop (each entry keeps its own arm and payload — pure order break).
+Prediction BEFORE the run: DETECTED on any corpus with a multi-entry
+batch (reverse-ordered frees diverge the buddy/slab order witnesses).
+Result: DETECTED — test "ok" (no panic) but the dump diverges from
+c-interleave.txt at line 3282 (rc-quantum-carry region, the slab
+order lines L 3206/3208/3212/3216/3220/3224 reversed). FIFO dispatch
+order is pinned by the EXISTING M-B.34 corpus — no new scenario
+needed (saved probe35D9.txt).

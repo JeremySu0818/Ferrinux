@@ -1,0 +1,17 @@
+# M-B.35 first-run evidence (recorded 2026-12-25T11:45Z)
+## rc-quantum-mixed (corpus 8 scenarios)
+  5786 /tmp/opencode/m34/oracle/c-mixed.txt
+  5786 /tmp/opencode/m34/oracle/rust-mixed.txt
+ 11572 total
+PREFIX-OK: M-B.34 4390-line corpus byte-preserved
+FIRST-RUN diff lines (expect 0): 0
+X echoes: X 10 X 2 X 0 
+
+## rc-quantum-interleave (corpus 9 scenarios)
+  7178 /tmp/opencode/m34/oracle/c-interleave.txt
+  7178 /tmp/opencode/m34/oracle/rust-interleave.txt
+ 14356 total
+PREFIX-OK: mixed 5786-line dump byte-preserved
+FIRST-RUN diff lines (expect 0): 0
+X echoes (interleave section): X 10 X 6 X 0 
+Predictions (docs/design/discard-recheck.md §4 + scenario comments): mixed pending 12 X 10/2/0 — CONFIRMED; interleave pending P in [12,20] X 10/(P-10)/0 — ACTUAL P=16, X 10/6/0 — CONFIRMED.

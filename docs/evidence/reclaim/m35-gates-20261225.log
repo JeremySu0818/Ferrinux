@@ -1,0 +1,13 @@
+=== slub-init ===
+== diff ==
+DIFF-PASS: 2583 dump lines identical
+=== backing ===
+observations: 4 scenarios -> /tmp/ferrinux-backing.2sUc45Ez/rust-observations.jsonl
+== PASS ==
+=== reclaim ===
+observations: 9 scenarios -> /tmp/ferrinux-reclaim.01demmwF/rust-observations.jsonl
+== PASS ==
+GATES_EXIT=0
+
+RELEASE==C reclaim (7178, 9 scenarios)
+REL_EXIT=0

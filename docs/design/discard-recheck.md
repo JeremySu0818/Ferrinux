@@ -41,12 +41,25 @@ the cycle rechecks run).
   capacity-gate comments describe count admission — still true
   under stamps; the linked-slab leg absorbs only DISPATCH-time
   excess, per the oracle_main.c bound note).
-- Real gap: no corpus shape crossed the quantum with MIXED kinds.
-  The model dispatches kinds through a `match` on `RcuKind`; the
-  pin carries the arm INSIDE the entry (rhp->func). A wrong-arm
-  bug (e.g. dispatching every entry through its position's
-  expected kind) passes both homogeneous scenarios and the burst
-  unit. This is the counterexample this unit adds.
+- Real gap: no corpus shape crossed the quantum with MIXED kinds
+  INTERLEAVED INSIDE one quantum-sized batch. The model dispatches
+  kinds through a `match` on `RcuKind`; the pin carries the arm
+  INSIDE the entry (rhp->func).
+- AUDIT CORRECTION R-1 (probe-driven): the claim above as first
+  written ("a wrong-arm bug passes both homogeneous scenarios and
+  the burst unit") is TRUE only for a UNIFORM wrong-arm. The crude
+  unconditional batch-head-kind probe is DETECTED by
+  `rc-nested-advance` ALONE (its 2-entry batch mixes Slab then
+  SheafNoBarn). What the corpus really lacked is a bug applying a
+  kind shortcut only when the batch is QUANTUM-SIZED (`done >
+  blimit` — a plausible "big-batch fast path"): every pre-existing
+  quantum-shaped batch is kind-ALIGNED (rc-quantum-carry/edge are
+  homogeneous sheaves; rc-quantum-mixed's kind boundary IS the
+  quantum boundary — batch 1 = the 10 sheaves, batch 2 = the 2
+  slabs), so that class survives all eight prior scenarios
+  (PROBE-CONFIRMED VACUOUS, §6). Hence the probe-driven addition
+  `rc-quantum-interleave`: the kind transition INSIDE a
+  quantum-sized batch.
 
 ## 3. Scenario (tools/oracle/reclaim/scenarios.txt append)
 
@@ -98,3 +111,48 @@ rc-bulk-defer-drain).
   not gate-weakened.
 - If the audit or probes surface production drift, fix it in this
   unit with its own discriminating scenario.
+
+## 6. Results
+
+- Harness: `ORACLE_MAX_RECS` 2048 → 4096 (whole-file record array;
+  the quantum scenarios outgrew 2048. Static test storage — the
+  pin's call chain has no such bound; no semantics).
+- FIRST RUNS, both diff ZERO against the C oracle with the prior
+  corpus byte-preserved: `rc-quantum-mixed` (5786 lines, 4390
+  prefix), `rc-quantum-interleave` (7178 lines, 5786 prefix).
+  PREDICTIONS VERIFIED: mixed pending 12, echoes `X 10 / X 2 /
+  X 0`; interleave pending 16 — inside the recorded range [12,20]
+  (10 controlled sheaves + 2 controlled slabs + 4 drain-caused
+  Slab deferrals from the later rounds' D 2 legs retiring rcu120
+  main-sheaf objects), echoes `X 10 / X 6 / X 0` = `X 10 /
+  X (P-10) / X 0` with the kind transition inside batch 1
+  (positions 1..5 sheaves, 6.. slabs, tail sheaves).
+- PROBES (the §5 plan evolved as R-1 demanded; every mutation
+  cp-backup + copy-back + `md5sum -c` reverted byte-identical):
+  - P-A uniform wrong-arm (Slab entries dispatched through
+    `rcu_free_sheaf_nobarn`'s body, pfn coerced to a sheaf id):
+    DETECTED — loud panic.
+  - P-B1 (`let head = kind`): identity mutation, not a mutation at
+    all — discarded (recorded so it is never counted as a probe).
+  - P-B2 UNCONDITIONAL batch-head-kind dispatch: DETECTED on the
+    7-scenario HEAD corpus already (rc-nested-advance's 2-entry
+    mixed batch) — this produced AUDIT CORRECTION R-1 (§2).
+  - P-C BIG-BATCH kind shortcut (`done > DEFAULT_RCU_BLIMIT` →
+    the batch's arm chosen once from the batch head, payloads
+    per-entry): predicted VACUOUS on the 8-scenario corpus —
+    CONFIRMED (survived byte-identical); then DETECTED on the
+    interleave corpus (panic: Slab entries through the nobarn
+    body). This is the exact witness `rc-quantum-interleave` was
+    built for.
+  - P-D FIFO break (`pending[..done].reverse()` before dispatch):
+    DETECTED — the dump diverges at line 3282 (the carry
+    scenario's slab-order witnesses), so FIFO dispatch order is
+    pinned by the EXISTING M-B.34 corpus, not a new obligation.
+- PRODUCTION DIFF: ZERO. P4/P5 hold — the M-B.33/34 queue machine
+  already matches the pin across the mixed-kind domain; the unit's
+  contribution is the corpus coverage (two new scenarios) plus the
+  R-1 correction of what was actually pinned before.
+- Gates: reclaim run.sh PASS (9 scenarios), slub-init DIFF-PASS
+  (2583), backing PASS; debug == release == C on the final 7178;
+  the rcu corpora are untouched by this unit (no production
+  change — the M-B.34 regression run covers them).
