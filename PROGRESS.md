@@ -139,18 +139,31 @@ both reverted byte-identical. Unit tests +2 LEG-D-style
 constructions, 6 adapted to quantum-carry drains + awaited stamps
 (retention/overflow pins intact); debug==release==C x7 corpora;
 workspace 1793; zero unsafe (escalation to an opaque-token rcu API
-NOT needed). M-B.34 (the reclaim row recheck — its inputs are all
-live; the row closes in the grace/reclaim/discard cycle) SCOPE
-LANDED (this commit): docs/design/reclaim-quantum-recheck.md — the
-M-B.33 machine binding left two drifts: F-1 the mirror's X echo is a
-retired pending_len SNAPSHOT (wrong once a pass crosses the quantum;
-fix: synchronize_rcu RETURNS the dispatched count — the rcu_do_batch
-return leg tree.c:2684) and F-2 the reclaim grammar header still
-describes the injected-progress X. Scenarios rc-quantum-carry (13
-nobarn rounds) + rc-quantum-edge (11): predictions P1-P5 RECORDED —
-carry X 10/X 3/X 0, edge X 10/X 1/X 0 (the retired reading predicts
-X 13+X 0); probes P-A quantum-ignored, P-B stamp-gate-strict, P-C
-echo-snapshot (scenario-gated). M-B.29 (G-4c) landed the tick,
+NOT needed). M-B.34 (the reclaim row recheck) LANDED
+(this commit; scope + results docs/design/reclaim-quantum-recheck.md).
+F-1 fixed in production: synchronize_rcu RETURNS the dispatched
+count (the rcu_do_batch return leg, tree.c:2684) and the interpreter
+echoes it — retiring the mirror's pending_len-snapshot X echo (the
+M-B.33 drift, corpus-invisible until now); F-2 the reclaim grammar
+header now describes the machine-faithful X. Machine replay:
+rc-quantum-carry (13 nobarn R/D rounds) + rc-quantum-edge (11) —
+predictions VERIFIED FIRST RUN (X 10/X 3/X 0; X 10/X 1/X 0; the
+retired full-drain reading predicts X 13+X 0); CONFLICT R-1 (recorded
+in scenarios.txt): the ic6 seed profile matched the X lines but
+diverged the Q buddy witness — the production __free_one_page merge
+vs the harness's documented NO-MERGE exact-order FIFO fixture
+(precondition violated by adjacent free order-0 seeds); reseeded
+even-pfn (fixture-faithful domain; merge/split fidelity remains the
+backing corpus's slice, re-passed). Corpus 2193->4390, prefix
+byte-preserved, post-fix diff ZERO; conservation passes mid-drain
+(carried entries queue-owned). Probes P-A quantum-ignored (DETECTED:
+X 13/X 0), P-B stamp-gate-strict (DETECTED: carried tail STUCK +
+retention witnesses), P-C snapshot-echo (DETECTED: X 13/11 first
+lines) — all reverted byte-identical. burst unit test asserts the
+returned 10-then-1; all register-obligation legs keep their pins;
+three slub gates + rcu regression (4 corpora x8) PASS; debug==
+release==C x3; workspace 1793 (no new tests — the strengthened
+burst pin). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -163,7 +176,7 @@ docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py grace mm/slub.c:3548-3575 rust/mm/slub/src/rcu.rs:281-374 rust/mm/slub/tests/rcu_tests.rs:130-248
+python3 tools/tests/context.py grace mm/slub.c:5801-5830 rust/mm/slub/src/rcu.rs:293-382 rust/mm/slub/tests/rcu_tests.rs:130-198
 ```
 
 Keep reclaim, discard and downstream gates open.
@@ -173,10 +186,11 @@ G-4c tick/raise sources, G-4d(i) xarray end-to-end, the G-2/G-3
 blocked-reader machinery (M-B.32) and the G-4d(ii) slub RcuQueue
 machine binding (M-B.33); the reader-spanning-enqueue observation
 ran in corpus-task slub-reader-gated-slab. The reclaim row's
-inputs are therefore COMPLETE: its recheck (RcuQueue/flush_rcu_free/
-sheaf callbacks through actual callers under the real machine) is
-the NEXT unit, then discard, then the grace/reclaim/discard cycle
-closes together (dependencies.py impact recheck after each)>. IRQ depends on reclaim and flush
+recheck LANDED M-B.34 (quantum leg now corpus-pinned from the
+reclaim side; snapshot-echo drift fixed). The DISCARD row's recheck
+(__slab_free, barn flush and shrink retested through actual callers)
+is the NEXT unit; then the dependencies.py impact rechecks run and
+the grace/reclaim/discard cycle closes together.>. IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU

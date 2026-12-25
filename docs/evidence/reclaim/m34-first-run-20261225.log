@@ -1,0 +1,24 @@
+M-B.34 first-run record, 2026-12-25
+
+Run 1 (ic6-consecutive seed profile): X lines MATCHED (X 10/X 3/X 0; X 10/X 1/X 0)
+but Q buddy witness diverged (conflict R-1, scenarios.txt):
+@@ -3262,7 +3262,7 @@
+ X 10
+ X 3
+ X 0
+-Q 26 50 0
++Q 26 44 3
+ V 131072 0
+ L 1000 0 64 41 1 kmem_cache_node 41
+ L 1001 0 16 16 0 kmem_cache -1
+@@ -4279,7 +4279,7 @@
+
+Root cause: production __free_one_page merge vs the harness's documented
+no-merge exact-order FIFO fixture (precondition: a block's parent buddy
+is never PageBuddy) — violated by adjacent free order-0 seeds in this
+free-everything shape. Resolution: even-pfn seeds (buddies absent from
+the fixture); merge/split fidelity stays the backing corpus's slice.
+
+Run 2 (re-strided seeds): diff ZERO, 4390 lines;
+prefix: first 2193 lines byte-identical to the pre-M-B.34 corpus
+final Q witnesses: 3265:Q 26 50 0 4282:Q 25 51 0 

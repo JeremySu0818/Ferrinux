@@ -104,3 +104,46 @@ Finish `T 0` and three bare `X` to quiescence.
   no separate run).
 - `--exercise` workspace log + `--review`; unit tests gain the
   returned-count assertions (no new constructions needed).
+
+## 6. Results (2026-12-25, M-B.34 landing)
+
+- Machine replay LANDED: corpus 2193 -> 4390 lines, first 2193
+  byte-preserved; the existing five scenarios' records are
+  UNCHANGED by the new scenarios and the echo fix (P4).
+- P1/P2/P3 VERIFIED on the machine FIRST RUN: `rc-quantum-carry`
+  echoes `X 10` / `X 3` / `X 0` and `rc-quantum-edge` `X 10` /
+  `X 1` / `X 0` on the C oracle, Rust-vs-C dump diff ZERO (4390
+  lines); the conservation check passes at every mid-drain X with
+  the carried entries queue-owned (P3).
+- CONFLICT R-1 (recorded in scenarios.txt): with the ic6-
+  consecutive seed profile the X lines matched exactly but the Q
+  buddy witness diverged (26 50 0 vs 26 44 3; 25 51 0 vs 25 47 2 —
+  SAME free page totals). Root cause: the mirror's free path is the
+  production `__free_one_page` merge while the harness buddy is the
+  documented exact-order FIFO stub WITHOUT merging ("the block's
+  parent buddy is never PageBuddy in this fixture") — a fixture
+  precondition the ic6 scenarios preserve by history, which this
+  free-everything shape violated. Merge/split fidelity is the
+  backing corpus's slice (it stays verified there — the backing
+  gate re-passed unchanged); the scenario moved inside the
+  fixture's faithful domain (even-pfn seeds; the quantum
+  discriminator is pfn-independent). Re-run: diff ZERO.
+- Probes (cp-backup + copy-back + md5 -c; md5 715fa979...,
+  b16d6a88...): P-A production quantum ignored — DETECTED as the
+  predicted retired reading (`X 13`+`X 0`, `X 11`+`X 0`); P-B
+  `done_prefix` stamp gate made strict equality — DETECTED (the
+  carried tail STUCK: second X echoes 0 vs 3, and the end witnesses
+  shift, Q 30 46 0 / V 147456 — the leaked sheaf retention legs);
+  P-C interpreter echo back to the `pending_len` snapshot —
+  DETECTED (`X 13`/`X 11` first lines only, the F-1 drift made
+  loud). All reverted byte-identical.
+- F-1 FIXED in production: `synchronize_rcu` returns the dispatched
+  count (the `rcu_do_batch` return leg, tree.c:2684); the
+  interpreter echoes it (the C stub always did); the burst unit
+  test asserts 10 then 1. F-2 FIXED: the grammar header now
+  describes the machine-faithful X.
+- Gates: reclaim run.sh PASS (7 scenarios) + slub-init 2583
+  DIFF-PASS + backing PASS (shared mirror — signature change
+  inert there, P4); four rcu corpora regression DIFF-PASS;
+  debug == release == C on all three slub corpora (reclaim 4390);
+  workspace green (see the exercise log).

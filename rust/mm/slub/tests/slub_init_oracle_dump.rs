@@ -761,18 +761,21 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         o_lines.push(format!("R {name} {cpu}"));
                     }
                     Rec::RcuAdvance => {
-                        // M-B.25 reclaim — the grace-period advance
-                        // through the PRODUCTION dispatcher: the
-                        // pin's rcu_do_batch extracts the ready batch
-                        // BEFORE the first callback runs, so the
-                        // mirror snapshots the queue count and calls
-                        // synchronize_rcu (whose loop dispatches
-                        // exactly that FIFO snapshot; callbacks
-                        // enqueued by callbacks stay for the next
-                        // X). The echo records the snapshot.
-                        let n = state.rcu.pending_len();
-                        slub::rcu::synchronize_rcu(&mut state, &mut model, &zonelist)
-                            .unwrap_or_else(|e| panic!("X: synchronize_rcu: {e:?}"));
+                        // M-B.25 reclaim, M-B.34 recheck — the
+                        // grace-period advance through the PRODUCTION
+                        // dispatcher: the pin's rcu_do_batch extracts
+                        // the DONE segment and invokes at most the
+                        // blimit quantum (tree.c:2613-2615), and
+                        // RETURNS the invoked count (tree.c:2684) —
+                        // the echo carries that return, exactly as the
+                        // C stub's case 'X' echoes its dispatched n.
+                        // (The retired reading echoed a pending_len()
+                        // snapshot — equal only while a pass never
+                        // crosses the quantum; the rc-quantum-*
+                        // scenarios pin the split.)
+                        let n =
+                            slub::rcu::synchronize_rcu(&mut state, &mut model, &zonelist)
+                                .unwrap_or_else(|e| panic!("X: synchronize_rcu: {e:?}"));
                         o_lines.push(format!("X {n}"));
                     }
                     Rec::Create {

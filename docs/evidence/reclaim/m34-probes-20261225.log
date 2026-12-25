@@ -1,0 +1,45 @@
+M-B.34 probe record, 2026-12-25 (protocol: cp backup + copy-back + md5sum -c)
+pre-probe md5:
+715fa97932b75b725dc124ddd6fc6c88  rust/mm/slub/src/rcu.rs
+b16d6a88bccf0407c8d87d2d67f2a819  rust/mm/slub/tests/slub_init_oracle_dump.rs
+
+P-A production quantum ignored (synchronize_rcu done.min(quantum) -> done):
+  DETECTED — the retired full-drain reading appears on the wire:
+3262,3263c3262,3263
+< X 10
+< X 3
+---
+> X 13
+> X 0
+4279,4280c4279,4280
+< X 10
+< X 1
+---
+
+P-B done_prefix stamp gate strict equality (<= -> ==):
+  DETECTED — the carried tail STUCK (X 0 vs X 3) + retention witnesses:
+3263d3262
+< X 3
+3265,3266c3264,3266
+< Q 26 50 0
+< V 131072 0
+---
+> X 0
+> Q 30 46 0
+> V 147456 0
+3282c3282
+
+P-C interpreter echo back to pending_len snapshot (the F-1 drift):
+  DETECTED — first X line only (snapshot 13/11 vs dispatched 10):
+3262c3262
+< X 10
+---
+> X 13
+4279c4279
+< X 10
+---
+> X 11
+
+post-restore md5sum -c:
+rust/mm/slub/src/rcu.rs: OK
+rust/mm/slub/tests/slub_init_oracle_dump.rs: OK

@@ -333,11 +333,17 @@ pub fn flush_rcu_free(state: &mut SlubState, cache_id: u32) -> Result<bool, Slab
 /// failed entry and the unrun remainder stay queued (upstream
 /// callbacks run from the infallible RCU core list — the model
 /// must not discard their deferred work).
+///
+/// Returns the dispatched callback count — the `rcu_do_batch()`
+/// return leg (tree.c `static int rcu_do_batch`, whose `count` of
+/// invoked callbacks feeds `rdp->n_cbs_invoked` and the caller's
+/// reschedule decision, tree.c:2684). The quantum excess stays
+/// queued and is NOT counted.
 pub fn synchronize_rcu(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
-) -> Result<(), SlabError> {
+) -> Result<usize, SlabError> {
     // The grace period completes before its callbacks run: the open
     // deferral-GP advances (a synchronize with none open still waits
     // one full GP of its own), then only the DONE prefix dispatches.
@@ -352,6 +358,7 @@ pub fn synchronize_rcu(
     // later batch.
     let done = state.rcu.done_prefix(model)?;
     let quantum = DEFAULT_RCU_BLIMIT.max(done >> RCU_DIVISOR);
+    let mut dispatched = 0usize;
     for _ in 0..done.min(quantum) {
         let (kind, _) = state.rcu.pending[0].expect("dense RCU queue");
         state.rcu.dispatching = true;
@@ -369,6 +376,7 @@ pub fn synchronize_rcu(
         state.rcu.dispatching = false;
         ran?;
         state.rcu.pop_completed(model)?;
+        dispatched += 1;
     }
-    Ok(())
+    Ok(dispatched)
 }

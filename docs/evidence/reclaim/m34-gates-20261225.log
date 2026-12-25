@@ -1,0 +1,27 @@
+M-B.34 reclaim recheck — corpus gates (reclaim/slub-init/backing run.sh + rcu run.sh regression) at final state, 2026-12-25
+
+=== slub run.sh x3 ===
+=== slub-init ===
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+== diff ==
+DIFF-PASS: 2583 dump lines identical
+=== backing ===
+observations: 4 scenarios -> /tmp/ferrinux-backing.4djJJtfb/linux-observations.jsonl
+observations: 4 scenarios -> /tmp/ferrinux-backing.4djJJtfb/rust-observations.jsonl
+== PASS ==
+=== reclaim ===
+observations: 7 scenarios -> /tmp/ferrinux-reclaim.znm068DQ/linux-observations.jsonl
+observations: 7 scenarios -> /tmp/ferrinux-reclaim.znm068DQ/rust-observations.jsonl
+== PASS ==
+
+=== rcu run.sh (regression, unchanged corpora) ===
+DIFF-PASS[corpus]: 8724 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-gp]: 1386 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-xa]: 740 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-task]: 1337 dump lines identical (x8 repeats)
+
+=== debug==release==C (three slub corpora) ===
+DBG==REL==slub-init C: 2583 lines
+DBG==REL==backing C: 799 lines
+DBG==REL==reclaim C: 4390 lines
+DBGREL-SLUB-PASS

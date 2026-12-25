@@ -167,7 +167,13 @@ fn rcu_burst_dispatches_blimit_quanta() {
 
     // One advance dispatches the blimit quantum; the DONE
     // remainder stays charged and queued (DONE is not released).
-    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    // The RETURN is the rcu_do_batch invoked-count leg (tree.c:2684).
+    let dispatched = synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(
+        dispatched,
+        slub::rcu::DEFAULT_RCU_BLIMIT,
+        "the advance returns its dispatched count"
+    );
     assert_eq!(
         state.rcu.pending_len(),
         11 - slub::rcu::DEFAULT_RCU_BLIMIT,
@@ -182,7 +188,8 @@ fn rcu_burst_dispatches_blimit_quanta() {
 
     // The next advance frees it (its stamp completed with the
     // first one: the carried batch needs no new grace period).
-    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    let dispatched = synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(dispatched, 1, "the carried FIFO tail dispatches");
     assert_eq!(state.rcu.pending_len(), 0);
     for pfn in &pfns {
         assert!(!slabmem::is_slab(&model, *pfn), "slab {pfn} freed");
