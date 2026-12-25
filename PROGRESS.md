@@ -11,7 +11,8 @@ See docs/engineering/context.md for the workspace log and review gates.
 Range audits now use tools/tests/audit.py and the whole review scope in
 docs/engineering/ferrinux-impl/references/scope.md.
 
-**Active ID `grace`**. M-B.30 (G-4d(i) of
+**Active ID `grace`** (grace-cycle entry; the reclaim/discard
+rechecks run while it closes). M-B.30 (G-4d(i) of
 docs/design/rcu-grace-slice.md §7) landed the xarray `call_rcu`
 END-TO-END over the real GP machine: the xarray-under-test merged
 INTO tools/oracle/rcu (13 fragments + gfp enumspan + FRAGMENT_PADS +
@@ -151,7 +152,7 @@ docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py grace mm/slub.c:3548-3575 rust/mm/slub/src/rcu.rs:277-304 rust/mm/slub/tests/rcu_tests.rs:90-120
+python3 tools/tests/context.py grace mm/slub.c:3548-3575 rust/mm/slub/src/rcu.rs:281-374 rust/mm/slub/tests/rcu_tests.rs:130-248
 ```
 
 Keep reclaim, discard and downstream gates open.
