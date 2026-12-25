@@ -24,7 +24,7 @@ or proof. IDs are stable. Separate prerequisites with spaces.
 | grace | closed | smp task | kernel/rcu, SLUB and XArray. Replace injected progress with real quiescence and test a reader spanning enqueue. | docs/evidence/grace-cycle/README.md |
 | task | closed | smp | task_struct storage, current-task access and the per-task rcu_read_lock_nesting + rcu_read_unlock_special fields. The per-task state prerequisite of the grace row's G-2/G-3 reader machinery; establish task identity, migration-safe fields and reader nesting transitions through real callers. | docs/evidence/grace-cycle/README.md |
 | smp | closed | - | SlubState, CPU sheaves, node lists and freelist. Exercise real IRQ exclusion, lock ordering, CPU migration and atomic retries. | docs/evidence/smp-locking/README.md |
-| irq | recheck | smp reclaim | kfree_nolock and deferred_percpu_work. Connect irq_work delivery, drain object and RCU queues, test requeue and contention. | - |
+| irq | closed | smp reclaim | kfree_nolock and deferred_percpu_work. Connect irq_work delivery, drain object and RCU queues, test requeue and contention. | docs/evidence/irq/README.md |
 | workers | closed | smp | kernel/workqueue and delayed_vfree_work. Demonstrate queued per-CPU execution, cancellation and completion before teardown. | docs/evidence/review-8ccb9f7/README.md |
 | offline | closed | smp | CPUHP_SLUB_DEAD and slub_cpu_dead. Register lifecycle callbacks and exercise __pcs_flush_all_cpu with populated sheaves. | docs/evidence/offline-cpuhp/README.md |
 | flush | recheck | workers offline discard irq | pcs_flush_all, kmem_cache_shrink and memory offline. Verify all online CPUs drain before node shrink, and dead CPUs are handled separately. | - |
