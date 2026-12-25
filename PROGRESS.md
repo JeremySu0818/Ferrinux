@@ -47,8 +47,9 @@ python3 tools/tests/context.py grace kernel/rcu/tree.c:2729-2756 rust/kernel/rcu
 
 Keep reclaim, discard and downstream gates open.
 Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery and G-4c rcu_pending/tick raise sources live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU per-task nesting; return when grace closes and the reclaim oracle reruns under it>. Grace closure
-needs G-2/G-3 (PREEMPT_RCU per-task nesting — scheduler) and the
-G-4d consumer rechecks (the G-4c tick/raise sources landed). IRQ depends on reclaim and flush
+needs G-2/G-3 (PREEMPT_RCU per-task nesting — the newly
+registered `task` row) and the G-4d consumer rechecks (the G-4c
+tick/raise sources landed). IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU
