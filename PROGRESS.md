@@ -219,7 +219,34 @@ free_flags_allow_spinning/guard/WARN_ONCE/_THIS_IP_/kasan-kmsan
 environment (the this_cpu_ptr _Generic dispatches the DEFINE_PER_CPU
 array symbol); ops J/W/Y/M + the D record + the grammar header;
 HEAD-built-vs-new dumps BYTE-IDENTICAL (slub-init 2583, reclaim
-7178) and both runners PASS. M-B.29 (G-4c) landed the tick,
+7178) and both runners PASS. M-B.37 Commit B LANDED (this commit):
+`SlubState.deferred` grew to the pin's per-cpu array
+(`[DeferredWork; NR_POSSIBLE_CPUS]`); `DeferredWork` grew the
+`rcu_sheaves` queue with per-queue was-empty feeding the SHARED
+pending flag (one pin work); `run_deferred_work` = scripted
+delivery (clear-before-body, objects newest-first then sheaves,
+sheaves leg → `RcuKind::Sheaf`, retention + RE-ARM on call_rcu
+Err); `defer_rcu_sheaf` (no preempt bracket — the pin leg runs
+under local_trylock); `__kfree_rcu_sheaf` mirrored in free.rs
+(trylock decline / spare take-over / barn get / unlocked NOLOCK
+`alloc_empty_sheaf` + re-trylock / detach / flush-before-unlock /
+the `!allow_spin && irqs_disabled()` fork); AUDIT FINDING FIXED:
+the pre-existing `del_all` drained FIFO, the pin's llist is
+newest-first (probe DETECTED on the rd-defer-drain L line); the
+C harness's `__kmalloc_nolock_noprof` FATAL stub replaced by a
+documented fold into `__do_kmalloc_node`; interpreter Rec::
+NolockFree/RcuSheafFree/SetIrqs/IrqDelivery; 6 defer scenarios
+(reclaim 7178→8063, FIRST-9 prefix byte-preserved, capacity-28
+detach at the 28th push); FIRST-RUN Rust-vs-C diff ZERO; probes
+drain-FIFO DETECTED, irqs-fork-swap DETECTED, always-queue
+VACUOUS-as-predicted (unit-pinned), all reverted byte-identical;
+defer_tests 19 (incl. a restored `#[test]` attribute a doc-newline
+edit had silently swallowed — recorded); runner gates PASS
+(reclaim 15 scenarios, classifier D-two-shape + Y/M); debug==
+release==C x2 corpora; workspace 1806; obligations record
+2089-irq-row-out-of-slice (batched kvfree_rcu, real irq_work).
+Row closure pending the verify runner (the reclaim gate is
+reclaim-ID-only). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -232,7 +259,7 @@ docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py irq mm/slub.c:6557-6587 rust/mm/slub/src/defer.rs:96-197 rust/mm/slub/tests/defer_tests.rs:160-245
+python3 tools/tests/context.py irq mm/slub.c:6509-6555 rust/mm/slub/src/defer.rs:242-296 rust/mm/slub/tests/defer_tests.rs:472-513
 ```
 
 The grace/reclaim/discard cycle is CLOSED; keep the irq,

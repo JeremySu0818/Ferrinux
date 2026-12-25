@@ -204,6 +204,38 @@ enum Rec {
     /// callbacks enqueued by callbacks wait for the next `X`. The
     /// echo `X <n>` carries the dispatched-count snapshot.
     RcuAdvance,
+    /// M-B.37 irq — the NOLOCK free (`J <name> <count>`):
+    /// `kfree_nolock` on the stack TOP count objects (the H/F LIFO
+    /// discipline); the O echo per object (the F shape) + the D
+    /// record after EACH object (the fast-vs-deferred transition is
+    /// per object).
+    NolockFree {
+        name: String,
+        count: u32,
+    },
+    /// M-B.37 irq — the kfree_rcu sheaf-batching free (`W <name>
+    /// <count>`): `__kfree_rcu_sheaf(s, obj, SLAB_FREE_NOLOCK)`,
+    /// the `kfree_call_rcu_nolock` caller minus the vmalloc/
+    /// no-slab/NUMA gates. A decline is FATAL (the pin's fallback
+    /// is the dead batched-kvfree leg — docs/design/
+    /// irq-recheck.md §5).
+    RcuSheafFree {
+        name: String,
+        count: u32,
+    },
+    /// M-B.37 irq — the scripted interrupt state (`Y <0|1>`) of the
+    /// CURRENT cpu: the `irqs_disabled()` source of the
+    /// `__kfree_rcu_sheaf` rcu_sheaves defer arm (the harness
+    /// `h_irqs_on` counterpart, `CpuState::interrupts_enabled`).
+    SetIrqs {
+        on: bool,
+    },
+    /// M-B.37 irq — the irq_work DELIVERY (`M`, no args): the
+    /// scripted IRQ exit (the production
+    /// [`slub::defer::run_deferred_work`] gate + body); the echo
+    /// `M <objs> <sheaves>` carries the per-queue lengths WALKED
+    /// BEFORE the body, then the D record.
+    IrqDelivery,
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
     /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
     /// freeptr_offset) ride the C record's trailing fields.
@@ -431,6 +463,63 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                 );
                 scenarios.last_mut().unwrap().push(Rec::RcuAdvance);
             }
+            "J" | "W" => {
+                // M-B.37 irq — the NOLOCK free (J) / the kfree_rcu
+                // sheaf free (W): name + count (the H discipline).
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("{op} name, line {}", lineno + 1))
+                    .to_string();
+                let count: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("{op} count, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                assert!(count > 0, "{op} count 0 (line {})", lineno + 1);
+                assert!(
+                    scenarios.last().is_some(),
+                    "{op} before any S (line {})",
+                    lineno + 1
+                );
+                if op == "J" {
+                    scenarios
+                        .last_mut()
+                        .unwrap()
+                        .push(Rec::NolockFree { name, count });
+                } else {
+                    scenarios
+                        .last_mut()
+                        .unwrap()
+                        .push(Rec::RcuSheafFree { name, count });
+                }
+            }
+            "Y" => {
+                // M-B.37 irq — the scripted irq state (Y <0|1>).
+                let v: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("Y 0|1, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                assert!(v <= 1, "Y needs 0|1, got {v} (line {})", lineno + 1);
+                assert!(
+                    scenarios.last().is_some(),
+                    "Y before any S (line {})",
+                    lineno + 1
+                );
+                scenarios
+                    .last_mut()
+                    .unwrap()
+                    .push(Rec::SetIrqs { on: v == 1 });
+            }
+            "M" => {
+                // M-B.37 irq — the irq_work delivery (no args).
+                assert!(
+                    scenarios.last().is_some(),
+                    "M before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::IrqDelivery);
+            }
             "C" => {
                 let name = parts
                     .next()
@@ -523,6 +612,21 @@ fn cache_id_by_name(state: &SlubState, name: &str) -> u32 {
         }
     }
     panic!("cache not found: {name}");
+}
+
+/// The M-B.37 `D` record: the acting cpu's `deferred_percpu_work`
+/// state — `<objects_len> <irq_work_pending> <rcu_sheaves_len>`
+/// (the harness `harness_dump_D` counterpart; the queue lengths are
+/// the modeled llist WALK lengths, the pending flag the pin's own
+/// queued state).
+fn dpw_record(state: &SlubState) -> String {
+    let d = &state.deferred[state.current_cpu];
+    format!(
+        "D {} {} {}",
+        d.pending_len(),
+        d.irq_work_queued() as u32,
+        d.sheaf_pending_len()
+    )
 }
 
 /// The seeded model (F.4d: the object model over a 16 MiB
@@ -777,6 +881,95 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             slub::rcu::synchronize_rcu(&mut state, &mut model, &zonelist)
                                 .unwrap_or_else(|e| panic!("X: synchronize_rcu: {e:?}"));
                         o_lines.push(format!("X {n}"));
+                    }
+                    Rec::NolockFree { name, count } => {
+                        // M-B.37 irq — the harness J: kfree_nolock
+                        // on the stack TOP count objects (the H/F
+                        // LIFO discipline). The O echo is the
+                        // per-object free audit (the F shape); the
+                        // D record follows EACH object (the
+                        // fast-vs-deferred transition is per
+                        // object).
+                        let cache_id = cache_id_by_name(&state, &name);
+                        for _ in 0..count {
+                            let (top_name, obj) = stack
+                                .pop()
+                                .expect("J with fewer stack objects than the count");
+                            assert_eq!(
+                                top_name, name,
+                                "J {name} — the stack top is a different cache"
+                            );
+                            o_lines.push(format!("O J {name} {obj}"));
+                            slub::defer::kfree_nolock(
+                                &mut state,
+                                &mut model,
+                                &zonelist,
+                                cache_id,
+                                obj,
+                            )
+                            .unwrap_or_else(|e| panic!("J {name}: {e:?}"));
+                            o_lines.push(dpw_record(&state));
+                        }
+                    }
+                    Rec::RcuSheafFree { name, count } => {
+                        // M-B.37 irq — the harness W:
+                        // __kfree_rcu_sheaf(s, obj,
+                        // SLAB_FREE_NOLOCK) (the
+                        // kfree_call_rcu_nolock sheaf leg minus the
+                        // vmalloc/no-slab/NUMA gates). A decline is
+                        // the pin's defer_kfree_rcu fallback — the
+                        // dead batched-kvfree leg (design §5):
+                        // fail loud, the harness's abort.
+                        let cache_id = cache_id_by_name(&state, &name);
+                        for _ in 0..count {
+                            let (top_name, obj) = stack
+                                .pop()
+                                .expect("W with fewer stack objects than the count");
+                            assert_eq!(
+                                top_name, name,
+                                "W {name} — the stack top is a different cache"
+                            );
+                            o_lines.push(format!("O W {name} {obj}"));
+                            let ok = slub::free::__kfree_rcu_sheaf(
+                                &mut state,
+                                &mut model,
+                                &zonelist,
+                                cache_id,
+                                obj,
+                                slub::slab::SLAB_FREE_NOLOCK,
+                            )
+                            .unwrap_or_else(|e| panic!("W {name}: {e:?}"));
+                            assert!(
+                                ok,
+                                "W {name} — __kfree_rcu_sheaf declined (the defer_kfree_rcu fallback is a dead leg)"
+                            );
+                            o_lines.push(dpw_record(&state));
+                        }
+                    }
+                    Rec::SetIrqs { on } => {
+                        // The op boundary holds no straddling
+                        // irqsave section (the harness's
+                        // lock-internal masking stays the frozen
+                        // code's own).
+                        state.cpus[state.current_cpu].interrupts_enabled = on;
+                        o_lines.push(format!("Y {}", on as u32));
+                    }
+                    Rec::IrqDelivery => {
+                        // The pin-queue lengths WALKED BEFORE the
+                        // body (the observer; the production
+                        // delivery carries the pending gate + the
+                        // pre-clear), then the echo + the D record.
+                        let cpu = state.current_cpu;
+                        let objs = state.deferred[cpu].pending_len();
+                        let sheaves = state.deferred[cpu].sheaf_pending_len();
+                        slub::defer::run_deferred_work(
+                            &mut state,
+                            &mut model,
+                            &zonelist,
+                        )
+                        .unwrap_or_else(|e| panic!("M: run_deferred_work: {e:?}"));
+                        o_lines.push(format!("M {objs} {sheaves}"));
+                        o_lines.push(dpw_record(&state));
                     }
                     Rec::Create {
                         name,

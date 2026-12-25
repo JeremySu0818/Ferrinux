@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Convert a differential DUMP from the slub-init oracle/mirror
 record stream (the O/Q/V/L/N/Z/S grammar + the smp additions
-P/U/T + the offline additions D/R/W + the reclaim addition X —
+P/U/T + the offline additions D/R/W + the reclaim addition X + the
+irq-row additions the J/W free echoes, the Y/M op echoes and the
+4-token D deferred_percpu_work record —
 tools/oracle/slub-init/oracle_main.c) into the JSONL observations the context
 verifier compares (tools/tests/context.py observations(): one object
 per input, exactly {"input","internal","external"}, internal.path =
@@ -110,9 +112,28 @@ def op_record(line):
     if tok[0] == "T":  # the current-cpu switch (smp migration leg)
         cpu = int(tok[1])
         return {"rec": "op-T", "cpu": cpu}, {"op": "T", "cpu": cpu}
-    if tok[0] == "D":  # the cpuhp DEAD callback (offline drain leg)
-        cpu = int(tok[1])
-        return {"rec": "op-D", "cpu": cpu}, {"op": "D", "cpu": cpu}
+    if tok[0] == "D":  # two shapes sharing the letter (the S-record
+        # precedent): the cpuhp DEAD callback echo (offline drain,
+        # "D <cpu>") vs the M-B.37 deferred_percpu_work STATE record
+        # "D <objects> <pending> <rcu_sheaves>" of the acting cpu.
+        if len(tok) == 2:
+            cpu = int(tok[1])
+            return {"rec": "op-D", "cpu": cpu}, {"op": "D", "cpu": cpu}
+        objs, pend, sheaves = int(tok[1]), int(tok[2]), int(tok[3])
+        return ({"rec": "dpw", "objects": objs, "pending": pend,
+                 "rcu_sheaves": sheaves},
+                {"op": "D-state", "objects": objs, "pending": pend,
+                 "rcu_sheaves": sheaves})
+    if tok[0] == "Y":  # M-B.37 — the scripted irq state (the
+        # irqs_disabled() source of the rcu_sheaves defer arm).
+        irqs = int(tok[1])
+        return {"rec": "op-Y", "irqs": irqs}, {"op": "Y", "irqs": irqs}
+    if tok[0] == "M":  # M-B.37 — the irq_work DELIVERY: the echo
+        # carries the per-queue lengths WALKED before the body (the
+        # following D record carries the post-state).
+        objs, sheaves = int(tok[1]), int(tok[2])
+        return ({"rec": "op-M", "objs": objs, "sheaves": sheaves},
+                {"op": "M", "objs": objs, "sheaves": sheaves})
     if tok[0] == "R":  # the rcu_free promotion seed (offline leg)
         name, cpu = tok[1], int(tok[2])
         return ({"rec": "op-R", "cache": name, "cpu": cpu},
@@ -131,13 +152,15 @@ def main():
     with open(dump_path) as f:
         lines = [ln.rstrip("\n") for ln in f if ln.strip()]
 
-    # the block walk: scenario k's dump = its O/Z/P/U/T/D/R lines THEN
+    # the block walk: scenario k's dump = its op lines THEN
     # its state records (Q,V,L,N,S,W); a new block starts at the first
     # op line seen after the previous block's state records.
+    # M-B.37 adds the Y/M op echoes + the 4-token D state record
+    # (op-stream letters; the 2-token D stays the cpuhp DEAD echo).
     blocks = [{"ops": [], "state": []} for _ in cases]
     k, seen_state = 0, False
     for ln in lines:
-        if ln[0] in "OZPUTDRX":
+        if ln[0] in "OZPUTDRXYM":
             if seen_state:
                 k += 1
                 seen_state = False

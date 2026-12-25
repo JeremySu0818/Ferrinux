@@ -1,0 +1,64 @@
+M-B.37 Commit B gates — 2026-12-25 (base bd0047d, pre-commit staged snapshot)
+== tools/oracle/slub-init/run.sh ==
+revision: bd0047dd70fc946c9a401df5ad2dcbddcd1f9fe7
+observations: 22 scenarios -> /home/jeremy/ferrinux/tools/oracle/slub-init/out/linux-observations.jsonl
+observations: 22 scenarios -> /home/jeremy/ferrinux/tools/oracle/slub-init/out/rust-observations.jsonl
+== PASS ==
+== tools/oracle/reclaim/run.sh ==
+== 4/4 observations ==
+observations: 15 scenarios -> /tmp/ferrinux-reclaim.xUO370ua/linux-observations.jsonl
+observations: 15 scenarios -> /tmp/ferrinux-reclaim.xUO370ua/rust-observations.jsonl
+== PASS ==
+== corpus dumps C vs mirror (debug+release) ==
+[ic6] locks: acquires=500 declines=0 irq_windows=222 acq:sheaf=276 acq:list=220 acq:?=4
+[of1] locks: acquires=513 declines=0 irq_windows=224 acq:sheaf=287 acq:list=222 acq:?=4
+[of2] locks: acquires=503 declines=0 irq_windows=223 acq:sheaf=278 acq:list=221 acq:?=4
+[of3] locks: acquires=509 declines=0 irq_windows=223 acq:sheaf=284 acq:list=221 acq:?=4
+[of4] locks: acquires=522 declines=0 irq_windows=232 acq:sheaf=288 acq:list=230 acq:?=4
+[of5] locks: acquires=517 declines=0 irq_windows=225 acq:sheaf=290 acq:list=223 acq:?=4
+[of6] locks: acquires=568 declines=0 irq_windows=227 acq:sheaf=339 acq:list=225 acq:?=4
+[cm1] locks: acquires=500 declines=0 irq_windows=222 acq:sheaf=276 acq:list=220 acq:?=4
+[cm2] locks: acquires=514 declines=0 irq_windows=227 acq:sheaf=285 acq:list=225 acq:?=4
+[vs1] locks: acquires=500 declines=0 irq_windows=222 acq:sheaf=276 acq:list=220 acq:?=4
+[vs2] locks: acquires=514 declines=0 irq_windows=227 acq:sheaf=285 acq:list=225 acq:?=4
+[vs3] locks: acquires=514 declines=0 irq_windows=227 acq:sheaf=285 acq:list=225 acq:?=4
+[vs4] locks: acquires=500 declines=0 irq_windows=222 acq:sheaf=276 acq:list=220 acq:?=4
+[vs5] locks: acquires=514 declines=0 irq_windows=227 acq:sheaf=285 acq:list=225 acq:?=4
+[vs6] locks: acquires=500 declines=0 irq_windows=222 acq:sheaf=276 acq:list=220 acq:?=4
+[vs7] locks: acquires=514 declines=0 irq_windows=227 acq:sheaf=285 acq:list=225 acq:?=4
+[vs8] locks: acquires=514 declines=0 irq_windows=227 acq:sheaf=285 acq:list=225 acq:?=4
+[vb1] locks: acquires=519 declines=0 irq_windows=228 acq:sheaf=289 acq:list=226 acq:?=4
+[vb2] locks: acquires=524 declines=0 irq_windows=232 acq:sheaf=290 acq:list=230 acq:?=4
+[vb3] locks: acquires=528 declines=0 irq_windows=232 acq:sheaf=294 acq:list=230 acq:?=4
+[vk1] locks: acquires=525 declines=0 irq_windows=230 acq:sheaf=293 acq:list=228 acq:?=4
+[vk2] locks: acquires=517 declines=0 irq_windows=228 acq:sheaf=287 acq:list=226 acq:?=4
+slub-init debug==C
+slub-init debug==release
+[rc-advance-nobarn] locks: acquires=686 declines=0 irq_windows=239 acq:sheaf=277 acq:barn=2 acq:list=235 acq:?=172 ?<-barn x2
+[rc-bulk-defer-drain] locks: acquires=794 declines=0 irq_windows=246 acq:sheaf=285 acq:list=244 acq:?=265
+[rc-nested-advance] locks: acquires=872 declines=0 irq_windows=252 acq:sheaf=287 acq:barn=2 acq:list=248 acq:?=335 ?<-barn x2
+[rc-nested-drain] locks: acquires=881 declines=0 irq_windows=253 acq:sheaf=295 acq:barn=3 acq:list=248 acq:?=335 sheaf<-barn x1 ?<-barn x2
+[rc-advance-empty] locks: acquires=500 declines=0 irq_windows=222 acq:sheaf=276 acq:list=220 acq:?=4
+[rc-quantum-carry] locks: acquires=1733 declines=0 irq_windows=363 acq:sheaf=289 acq:list=361 acq:?=1083
+[rc-quantum-edge] locks: acquires=1542 declines=0 irq_windows=340 acq:sheaf=287 acq:list=338 acq:?=917
+[rc-quantum-mixed] locks: acquires=1756 declines=0 irq_windows=362 acq:sheaf=301 acq:list=360 acq:?=1095
+[rc-quantum-interleave] locks: acquires=1775 declines=0 irq_windows=375 acq:sheaf=301 acq:barn=2 acq:list=371 acq:?=1101 ?<-barn x2
+[rd-nolock-fast] locks: acquires=529 declines=0 irq_windows=228 acq:sheaf=299 acq:list=226 acq:?=4
+[rd-defer-drain] locks: acquires=529 declines=2 irq_windows=229 acq:sheaf=298 acq:list=227 acq:?=4
+[rd-requeue] locks: acquires=522 declines=2 irq_windows=228 acq:sheaf=292 acq:list=226 acq:?=4
+[rd-rcu-sheaf-callrcu] locks: acquires=580 declines=0 irq_windows=230 acq:sheaf=348 acq:barn=1 acq:list=227 acq:?=4
+[rd-rcu-sheaf-defer] locks: acquires=580 declines=0 irq_windows=230 acq:sheaf=348 acq:barn=1 acq:list=227 acq:?=4
+[rd-bootstrap-empty] locks: acquires=520 declines=0 irq_windows=228 acq:sheaf=290 acq:list=226 acq:?=4
+reclaim debug==C
+reclaim debug==release
+  2583 /tmp/opencode/m37/gates-slubinit-c.txt
+  8063 /tmp/opencode/m37/gates-reclaim-c.txt
+ 10646 total
+== first-9 reclaim prefix byte-preserved (7178 baseline) ==
+FIRST-9-UNCHANGED
+== slub-init corpus vs HEAD-era baseline (2583) ==
+SLUBINIT-BYTE-IDENTICAL
+== defer_tests ==
+
+== workspace tests (staged snapshot; m37-exercise-b log carries the full gate) ==
+passed: 1806 failed: 0

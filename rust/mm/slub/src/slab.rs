@@ -68,10 +68,35 @@ pub const SLAB_ALLOC_DEFAULT: u32 = 0x00;
 /// `!allow_spin` branch is recorded outcome-equivalent (single node).
 pub const SLAB_ALLOC_NOLOCK: u32 = 0x01;
 
+/// `SLAB_FREE_DEFAULT` (`mm/slab.h:27` — 0x00, no flags).
+pub const SLAB_FREE_DEFAULT: u32 = 0x00;
+
+/// `SLAB_FREE_NOLOCK` (`mm/slab.h:28` — 0x01, "spinning not
+/// allowed" — the `kfree_call_rcu_nolock` / `kfree_nolock` domain,
+/// M-B.37).
+pub const SLAB_FREE_NOLOCK: u32 = 0x01;
+
 /// `alloc_flags_allow_spinning(alloc_flags)` (`mm/slab.h:38-41` —
 /// `!(alloc_flags & SLAB_ALLOC_NOLOCK)`).
 pub const fn alloc_flags_allow_spinning(alloc_flags: u32) -> bool {
     alloc_flags & SLAB_ALLOC_NOLOCK == 0
+}
+
+/// `to_alloc_flags(free_flags)` (`mm/slab.h:30-37` — verbatim: the
+/// free-domain flag maps onto its alloc-domain twin; the
+/// `__kfree_rcu_sheaf` bootstrap's `alloc_empty_sheaf` flags).
+pub const fn to_alloc_flags(free_flags: u32) -> u32 {
+    if free_flags & SLAB_FREE_NOLOCK != 0 {
+        SLAB_ALLOC_NOLOCK
+    } else {
+        SLAB_ALLOC_DEFAULT
+    }
+}
+
+/// `free_flags_allow_spinning(free_flags)` (`mm/slab.h:43-46` —
+/// verbatim; the `__kfree_rcu_sheaf` `allow_spin` source).
+pub const fn free_flags_allow_spinning(free_flags: u32) -> bool {
+    free_flags & SLAB_FREE_NOLOCK == 0
 }
 
 // ---------------------------------------------------------------------------
@@ -210,6 +235,9 @@ pub enum SlabError {
     RcuQueueOverflow,
     /// The `deferred_percpu_work.objects` queue reached its bound.
     DeferredQueueOverflow,
+    /// The `deferred_percpu_work.rcu_sheaves` queue reached its
+    /// bound (M-B.37 — the `__kfree_rcu_sheaf` irqs-defer arm).
+    SheafDeferQueueOverflow,
     /// A CPU index outside `NR_POSSIBLE_CPUS`.
     CpuOutOfRange(usize),
     /// `slub_cpu_dead` invoked before the `CPUHP_SLUB_DEAD`

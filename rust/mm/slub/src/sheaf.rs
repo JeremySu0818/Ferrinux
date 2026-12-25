@@ -876,8 +876,11 @@ pub struct SlubState {
     pub current_cpu: usize,
     /// The deferred RCU callback queue (grace periods).
     pub rcu: crate::rcu::RcuQueue,
-    /// The BSP `deferred_percpu_work` (kfree_nolock deferral).
-    pub deferred: crate::defer::DeferredWork,
+    /// The `DEFINE_PER_CPU deferred_percpu_work` (slub.c:4123-4127):
+    /// one instance per possible cpu (the `this_cpu_ptr` resolution
+    /// indexes [`SlubState::current_cpu`]) — the kfree_nolock and
+    /// rcu_sheaves deferral.
+    pub deferred: [crate::defer::DeferredWork; NR_POSSIBLE_CPUS],
     /// The `slab_state` global (include/linux/slab.h:389-394 — the
     /// c.4 init chain: `DOWN` → `PARTIAL` (slub.c:8776) → `UP`
     /// (slab_common.c:1060); `FULL` only via `slab_late_init` — out of
@@ -920,7 +923,7 @@ impl SlubState {
             cpus: [crate::lock::CpuState::new(); NR_POSSIBLE_CPUS],
             current_cpu: BSP_CPU,
             rcu: crate::rcu::RcuQueue::new(),
-            deferred: crate::defer::DeferredWork::new(),
+            deferred: [crate::defer::DeferredWork::new(); NR_POSSIBLE_CPUS],
             // The c.4 init-window defaults (the baseline's globals at
             // the kmem_cache_init entry: slab_state DOWN — slab.h:390;
             // the kmem_cache/kmem_cache_node pointers NULL — slub.c:

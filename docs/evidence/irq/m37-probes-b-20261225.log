@@ -1,0 +1,45 @@
+2f64e103de8b0ee4bf15d980df3da1ca  defer.rs.pre
+85c0f3ecdaa0567b03f25ccd06307d96  free.rs.pre
+backup defer.rs.bak == live (probe baseline holds)
+backup free.rs.bak == live (probe baseline holds)
+
+=== probe 1: del_all FIFO drain mutant (prediction: DETECTED on the rd-defer-drain L-line head; design §4 P2) ===
+mutant applied (drain order reversed)
+
+P1-DETECTED:
+< L 3204 0 8 6 1 dfr460 4
+> L 3204 0 8 6 1 dfr460 5
+defer.rs.pre: OK
+free.rs.pre: OK
+
+=== probe 2: irqs-fork arm swap in __kfree_rcu_sheaf (prediction: DETECTED at the defer-arm D lines; design §4 P4) ===
+mutant applied (fork arms swapped)
+
+P2-DETECTED (8 C-lines diverge):
+< D 0 0 0
+> D 0 1 1
+< D 0 0 0
+< X 1
+> D 0 1 1
+> X 0
+< S dfr460 27 -1 0 -1 0 -1 0 -1 1 0 0
+> S dfr460 27 -1 0 -1 0 -1 0 -1 0 0 0
+< D 0 1 1
+> D 0 0 0
+< D 0 1 1
+< X 0
+< M 0 1
+> M 0 0
+> D 0 0 0
+> X 0
+defer.rs.pre: OK
+free.rs.pre: OK
+
+=== probe 3: always-queue on both was-empty legs (prediction: VACUOUS per the design §4 P3 audit note; legs unit-pinned) ===
+mutants applied (objects leg + sheaves leg)
+
+P3-VACUOUS (as predicted — the pending flag is already set; corpus-blind leg confirmed)
+defer.rs.pre: OK
+free.rs.pre: OK
+
+=== all probes reverted byte-identical; unit pins for the corpus-blind legs: defer_tests (was_empty returns, drain order) ===

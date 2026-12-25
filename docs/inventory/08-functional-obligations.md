@@ -47,3 +47,4 @@ separately. A matching message alone never closes an obligation.
 - [fvt-console](obligations/1993-fvt-console.md) · 1993–2013
 - [f12-block-net](obligations/2014-f12-block-net.md) · 2014–2087
 - [cross-cutting](obligations/2088-cross-cutting.md) · 2088–2127
+- [irq-row-out-of-slice](obligations/2089-irq-row-out-of-slice.md) · new at M-B.37 (batched kvfree_call_rcu subsystem; real irq_work machinery; WARN_ONCE announcement)

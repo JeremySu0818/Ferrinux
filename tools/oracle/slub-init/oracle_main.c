@@ -1830,17 +1830,9 @@ static void free_to_partial_list(struct kmem_cache *s, struct slab *slab,
 	abort();
 }
 
-/* slub.c:5521 — DEAD: __kmalloc_flags_noprof's else branch (the
- * corpus alloc_flags always allow spinning). */
-static void *__kmalloc_nolock_noprof(size_t size, gfp_t gfp_flags,
-				     int node,
-				     const struct slab_alloc_context *ac)
-{
-	(void)size; (void)gfp_flags; (void)node; (void)ac;
-	fprintf(stderr,
-		"FATAL: __kmalloc_nolock_noprof reached (dead branch)\n");
-	abort();
-}
+/* slub.c:5521's else branch (__kmalloc_flags_noprof's NOLOCK arm)
+ * is LIVE from M-B.37 — the __kmalloc_nolock_noprof modeling lands
+ * with the kmalloc chain inlines below (the token types). */
 
 /* slab.h — DEAD: the sizes above KMALLOC_MAX_CACHE_SIZE (the corpus
  * sheaf ≤ 512 / barn ≤ 64 — never). */
@@ -2504,6 +2496,8 @@ static inline void list_bulk_move_tail(struct list_head *head,
 typedef struct {} kmalloc_token_t;
 #define __kmalloc_token(...) ((kmalloc_token_t){})
 
+
+
 /* ---- the kmalloc/kmem_cache chain inlines + macros ---- */
 
 /* forward declarations — the batch-2 helpers the inlines below consume
@@ -2576,6 +2570,45 @@ static inline void *_kmalloc_node_noprof(size_t size, gfp_t flags, int node,
 #define __GFP_NORETRY	  ((__force gfp_t)BIT(___GFP_NORETRY_BIT))
 #define __GFP_NOMEMALLOC  ((__force gfp_t)BIT(___GFP_NOMEMALLOC_BIT))
 
+/* The generated __do_kmalloc_node (fragment mm/slub.c:5475-5498) —
+ * forward for the __kmalloc_nolock_noprof modeling below. */
+void *__do_kmalloc_node(kmem_buckets *b, gfp_t flags, int node,
+			kmalloc_token_t token,
+			const struct slab_alloc_context *ac);
+
+/* slub.c:5525-5603 — LIVE from M-B.37 (the __kfree_rcu_sheaf
+ * bootstrap's NOLOCK sheaf charge: the frozen
+ * __kmalloc_flags_noprof's else arm routes it). MODELED, not the
+ * frozen extraction (the single-thread + x86-64 fold, each leg
+ * cited): the VM_WARNs are config-dead; `gfp_flags |=
+ * __GFP_NOWARN | __GFP_NOMEMALLOC` is INERT in the harness buddy
+ * (no reclaim-reserve distinction — the seeded-domain outcome
+ * equality, docs/design/irq-recheck.md); can_spin_trylock() TRUE
+ * (!PREEMPT_RT, nothing contends); the `size >
+ * KMALLOC_MAX_CACHE_SIZE → NULL` leg is outcome-equal to the
+ * normal chain's large-kmalloc FATAL stub (sheaf sizes ≤ 512 — the
+ * corpus); the `__CMPXCHG_DOUBLE` gate PASSES on the modeled
+ * x86-64 architecture (slub.c:8853 sets it there — the harness
+ * does not model the internal flag bit); `kmem_cache_debug(s)`
+ * off; the `alloc_from_pcs(gfp, ac->alloc_flags) + ___slab_alloc
+ * (at most twice)` sequence IS the harness's __do_kmalloc_node
+ * chain (the frozen alloc side, NOLOCK riding ac->alloc_flags);
+ * the larger-bucket RETRY arm is single-threaded DEAD
+ * (alloc_from_pcs never declines; an OOM NULL reaches the caller's
+ * `!empty` fail anyway); the success legs (maybe_wipe/
+ * slab_post_alloc_hook/kasan_kmalloc) are dead hooks. */
+static void *__kmalloc_nolock_noprof(size_t size, gfp_t gfp_flags,
+				     int node,
+				     const struct slab_alloc_context *ac)
+{
+	gfp_flags |= __GFP_NOWARN | __GFP_NOMEMALLOC;
+
+	if (unlikely(!size))
+		return ZERO_SIZE_PTR;
+
+	return __do_kmalloc_node(NULL, gfp_flags, node,
+				 PASS_TOKEN_PARAM(token), ac);
+}
 /* gfp_allowed_mask — the harness allows all (no boot/suspend
  * restriction; the real default is ~0u). */
 #define gfp_allowed_mask ((__force gfp_t)~0u)

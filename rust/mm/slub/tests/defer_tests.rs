@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! `kfree_nolock` / `defer_free` / `deferred_percpu_work_fn`
-//! pins (mm/slub.c:6557, 6509, 6903): the NOLOCK fast path
-//! pushes to the main sheaf; under sheaf-lock contention the
-//! object defers and only `run_deferred_work` frees it.
+//! `kfree_nolock` / `defer_free` / `deferred_percpu_work_fn` /
+//! `__kfree_rcu_sheaf` pins (mm/slub.c:6557, 6509, 6193, 6903):
+//! the NOLOCK fast path pushes to the main sheaf; under
+//! sheaf-lock contention the object defers and only
+//! `run_deferred_work` frees it. M-B.37 (the irq row) adds the
+//! `rcu_sheaves` queue (shared `irq_work`, llist drain order,
+//! the `irqs_disabled()` fork, the delivery retention pin) and
+//! the `__kfree_rcu_sheaf` bootstrap/decline legs.
 
 use buddy::{
     zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
@@ -10,12 +14,17 @@ use buddy::{
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
-use slub::defer::{defer_free, kfree_nolock, run_deferred_work, DEFER_QUEUE_CAP};
+use slub::defer::{
+    defer_free, defer_rcu_sheaf, kfree_nolock, run_deferred_work, DEFER_QUEUE_CAP,
+};
+use slub::free::__kfree_rcu_sheaf;
+use slub::rcu::RcuKind;
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::sheaf::{new_slab, SlubState};
+use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    alloc_from_new_slab, object_address, object_index, SlabError, NUMA_NO_NODE,
+    SLAB_ALLOC_DEFAULT, SLAB_FREE_NOLOCK,
 };
 use slub::slabmem;
 
@@ -155,8 +164,8 @@ fn kfree_nolock_fast_path_pushes_to_main() {
     kfree_nolock(&mut state, &mut model, &zonelist, a, objs[0]).unwrap();
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 1);
     assert_eq!(state.sheaf_pool.get(main).unwrap().objects[0], objs[0]);
-    assert_eq!(state.deferred.pending_len(), 0);
-    assert!(!state.deferred.irq_work_queued());
+    assert_eq!(state.deferred[0].pending_len(), 0);
+    assert!(!state.deferred[0].irq_work_queued());
 }
 
 #[test]
@@ -168,8 +177,8 @@ fn kfree_nolock_null_and_unknown_are_noops() {
     kfree_nolock(&mut state, &mut model, &zonelist, a, 0).unwrap();
     // Unknown slab (the large_kmalloc WARN_ONCE + return).
     kfree_nolock(&mut state, &mut model, &zonelist, a, 0xdead_beef).unwrap();
-    assert_eq!(state.deferred.pending_len(), 0);
-    assert!(!state.deferred.irq_work_queued());
+    assert_eq!(state.deferred[0].pending_len(), 0);
+    assert!(!state.deferred[0].irq_work_queued());
 }
 
 #[test]
@@ -183,8 +192,8 @@ fn kfree_nolock_defers_under_lock_contention() {
     state.sheaf_lock(a).unwrap();
     kfree_nolock(&mut state, &mut model, &zonelist, a, objs[0]).unwrap();
     kfree_nolock(&mut state, &mut model, &zonelist, a, objs[1]).unwrap();
-    assert_eq!(state.deferred.pending_len(), 2);
-    assert!(state.deferred.irq_work_queued());
+    assert_eq!(state.deferred[0].pending_len(), 2);
+    assert!(state.deferred[0].irq_work_queued());
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
     let idx = 902;
     assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2, "not yet freed");
@@ -193,17 +202,18 @@ fn kfree_nolock_defers_under_lock_contention() {
     // IRQ exit: the deferred work frees both objects.
     assert_eq!(
         run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
-        2
+        (2, 0)
     );
-    assert_eq!(state.deferred.pending_len(), 0);
-    assert!(!state.deferred.irq_work_queued());
+    assert_eq!(state.deferred[0].pending_len(), 0);
+    assert!(!state.deferred[0].irq_work_queued());
     // Both objects freed: the slab is empty and (min_partial 0)
     // discarded by __slab_free, so its table entry is gone.
     assert!(!slabmem::is_slab(&model, 902));
-    // Draining an empty queue is a no-op.
+    // Draining an empty queue is a no-op (and the UNQUEUED work
+    // never delivers: the gate, the pin's `M` handler).
     assert_eq!(
         run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
-        0
+        (0, 0)
     );
 }
 
@@ -212,8 +222,8 @@ fn defer_free_queues_irq_work_only_on_first_add() {
     let mut state = SlubState::new();
     assert!(defer_free(&mut state, 0, object_address(910, 64, 0)).unwrap());
     assert!(!defer_free(&mut state, 0, object_address(910, 64, 1)).unwrap());
-    assert_eq!(state.deferred.pending_len(), 2);
-    assert!(state.deferred.irq_work_queued());
+    assert_eq!(state.deferred[0].pending_len(), 2);
+    assert!(state.deferred[0].irq_work_queued());
     // The preempt guard is balanced.
     assert_eq!(state.cpus[0].preempt_depth, 0);
 }
@@ -241,5 +251,372 @@ fn kfree_nolock_cache_mismatch_fails_loud() {
         kfree_nolock(&mut state, &mut model, &zonelist, b, objs[0]),
         Err(SlabError::ObjectCacheMismatch(objs[0], b, a))
     );
-    assert_eq!(state.deferred.pending_len(), 0);
+    assert_eq!(state.deferred[0].pending_len(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// M-B.37 (the irq row) — the rcu_sheaves queue, the shared irq_work,
+// the `__kfree_rcu_sheaf` legs.
+// ---------------------------------------------------------------------------
+
+/// The `local_trylock` decline → `fail:` false (slub.c:6207-6208):
+/// no queue grows, the model lock stays exactly as the holder left
+/// it.
+#[test]
+fn kfree_rcu_sheaf_trylock_decline_fails() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 904, 1);
+    let zonelist = [ZONE_DMA];
+    state.sheaf_lock(a).unwrap();
+    assert!(!__kfree_rcu_sheaf(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        objs[0],
+        SLAB_FREE_NOLOCK
+    )
+    .unwrap());
+    state.sheaf_unlock(a).unwrap();
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 0);
+    assert_eq!(state.rcu.pending_len(), 0);
+}
+
+/// `!cache_has_sheaves(s)` (the bootstrap/debug cache): unlock +
+/// fail (slub.c:6215-6218); the unlock is witnessed by the
+/// blocking lock then succeeding.
+#[test]
+fn kfree_rcu_sheaf_declines_without_sheaves() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (_a, _main, objs) = setup_with_objects(&mut state, &mut model, 905, 1);
+    let mut c = test_cache("defer-nosheaf");
+    c.sheaf_capacity = 0;
+    let b = state.registry.insert(c).unwrap();
+    let zonelist = [ZONE_DMA];
+    assert!(!__kfree_rcu_sheaf(
+        &mut state,
+        &mut model,
+        &zonelist,
+        b,
+        objs[0],
+        SLAB_FREE_NOLOCK
+    )
+    .unwrap());
+    state.sheaf_lock(b).unwrap();
+    state.sheaf_unlock(b).unwrap();
+}
+
+/// The bootstrap `pcs->spare && pcs->spare->size == 0` take-over
+/// (slub.c:6221-6225) — the spare MOVES to rcu_free.
+#[test]
+fn kfree_rcu_sheaf_bootstrap_empty_spare_takeover() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 906, 1);
+    let zonelist = [ZONE_DMA];
+    let spare = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].spare = spare;
+    assert!(__kfree_rcu_sheaf(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        objs[0],
+        SLAB_FREE_NOLOCK
+    )
+    .unwrap());
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.rcu_free, spare);
+    assert_eq!(pcs.spare, SHEAF_NONE);
+    let sh = state.sheaf_pool.get(spare).unwrap();
+    assert_eq!(sh.size, 1);
+    assert_eq!(sh.objects[0], objs[0]);
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 0);
+}
+
+/// The bootstrap `barn_get_empty_sheaf(barn, allow_spin)` arm
+/// (slub.c:6231-6233): the barn's empty sheaf is taken (the
+/// `allow_spin=false` trylock path — the barn is uncontended
+/// here).
+#[test]
+fn kfree_rcu_sheaf_bootstrap_barn_get() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 907, 1);
+    let zonelist = [ZONE_DMA];
+    let empty = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_empty_sheaf(empty).unwrap();
+    assert_eq!(state.barns[a as usize].nr_empty(), 1);
+    assert!(__kfree_rcu_sheaf(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        objs[0],
+        SLAB_FREE_NOLOCK
+    )
+    .unwrap());
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].rcu_free, empty);
+    assert_eq!(state.barns[a as usize].nr_empty(), 0);
+}
+
+/// The capacity detach with IRQs ENABLED: the direct
+/// `call_rcu(&rcu_sheaf->rcu_head, rcu_free_sheaf)` arm
+/// (slub.c:6299-6301) — the rcu queue takes a SHEAF entry, the
+/// dpw stays empty.
+#[test]
+fn kfree_rcu_sheaf_detach_direct_callrcu_arm() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 908, 4);
+    let zonelist = [ZONE_DMA];
+    let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].rcu_free = s1;
+    for o in &objs {
+        assert!(__kfree_rcu_sheaf(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            *o,
+            SLAB_FREE_NOLOCK
+        )
+        .unwrap());
+    }
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].rcu_free, SHEAF_NONE);
+    let sh = state.sheaf_pool.get(s1).unwrap();
+    assert_eq!(sh.size, 4);
+    assert_eq!(sh.node, 0); // `numa_node_id()`
+    assert_eq!(state.rcu.pending_len(), 1);
+    assert!(
+        matches!(state.rcu.pending_slice()[0],
+                 Some((RcuKind::Sheaf(s, c), _)) if s == s1 && c == a),
+        "the direct arm enqueues the SHEAF kind"
+    );
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 0);
+    assert!(!state.deferred[0].irq_work_queued());
+}
+
+/// The capacity detach with IRQs DISABLED (the
+/// `!allow_spin && irqs_disabled()` fork): the full sheaf joins
+/// `dpw->rcu_sheaves` (the rcu queue does NOT grow); only the
+/// delivery enqueues it.
+#[test]
+fn kfree_rcu_sheaf_detach_irqs_defer_arm() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 909, 4);
+    let zonelist = [ZONE_DMA];
+    state.cpus[0].interrupts_enabled = false;
+    let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].rcu_free = s1;
+    for o in &objs {
+        assert!(__kfree_rcu_sheaf(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            *o,
+            SLAB_FREE_NOLOCK
+        )
+        .unwrap());
+    }
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 1);
+    assert!(state.deferred[0].irq_work_queued());
+    // The delivery drains the sheaf leg into the rcu FIFO.
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (0, 1)
+    );
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 0);
+    assert_eq!(state.rcu.pending_len(), 1);
+    assert!(
+        matches!(state.rcu.pending_slice()[0],
+                 Some((RcuKind::Sheaf(s, c), _)) if s == s1 && c == a)
+    );
+}
+
+/// The `rcu_sheaves` drain is the llist HEAD order —
+/// MOST-RECENT-FIRST (`llist_add` prepends): the newest sheaf
+/// enqueues into the rcu FIFO FIRST.
+#[test]
+fn rcu_sheaves_drain_order_is_llist_newest_first() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let a = state.registry.insert(test_cache("defer-a")).unwrap();
+    let zonelist = [ZONE_DMA];
+    let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    let s2 = state.sheaf_pool.alloc(a, 4).unwrap();
+    assert!(defer_rcu_sheaf(&mut state, a, s1).unwrap()); // queued on the first add
+    assert!(!defer_rcu_sheaf(&mut state, a, s2).unwrap()); // second: not was-empty
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 2);
+    assert!(state.deferred[0].irq_work_queued());
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (0, 2)
+    );
+    assert!(
+        matches!(state.rcu.pending_slice()[0],
+                 Some((RcuKind::Sheaf(s, _), _)) if s == s2),
+        "s2 (newest) drains FIRST"
+    );
+    assert!(
+        matches!(state.rcu.pending_slice()[1],
+                 Some((RcuKind::Sheaf(s, _), _)) if s == s1)
+    );
+}
+
+/// The `objects` drain runs MOST-RECENT-FIRST (the llist head
+/// order, slub.c:6524-6545): `__slab_free` pushes each object
+/// onto the slab freelist singly, so the LAST drained (the
+/// oldest deferral) ends up at the freelist HEAD. The corpus
+/// witness is the rd-defer-drain L line's head index (probe P1
+/// DETECTED a FIFO mutant, docs/design/irq-recheck.md §4); this
+/// unit pins the FULL two-link chain (head + next), which the
+/// single L-line head only half-sees.
+#[test]
+fn objects_drain_order_is_llist_newest_first() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    // 3 objects allocated, 2 deferred: the slab keeps one live
+    // object (stays partial — no discard to confuse the read).
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 914, 3);
+    let zonelist = [ZONE_DMA];
+    state.sheaf_lock(a).unwrap();
+    kfree_nolock(&mut state, &mut model, &zonelist, a, objs[0]).unwrap();
+    kfree_nolock(&mut state, &mut model, &zonelist, a, objs[1]).unwrap();
+    state.sheaf_unlock(a).unwrap();
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (2, 0)
+    );
+    // objs[1] deferred LAST is the llist head → drained FIRST;
+    // objs[0] drains LAST → its push is the freelist head.
+    let s = *state.registry.get(a).unwrap();
+    let head = slabmem::freelist_head(&model, 914).unwrap();
+    assert_eq!(
+        head as u32,
+        object_index(914, s.size, objs[0]).unwrap(),
+        "the freelist head is the LAST-drained (oldest-deferred) object"
+    );
+    // And the second link is the FIRST-drained (newest-deferred)
+    // one (the whole LIFO chain, newest deferral deepest).
+    let next = slabmem::get_freepointer(&model, 914, s.size, s.offset, head as u32)
+        .unwrap();
+    assert_eq!(
+        next as u32,
+        object_index(914, s.size, objs[1]).unwrap()
+    );
+}
+
+/// All queues share the ONE `irq_work`: the second queue's
+/// was-empty add is TRUE but the flag was already set; a single
+/// delivery drains BOTH queues (slub.c:6523-6552).
+#[test]
+fn rcu_sheaves_and_objects_share_the_irq_work() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 910, 1);
+    let zonelist = [ZONE_DMA];
+    defer_free(&mut state, a, objs[0]).unwrap();
+    assert!(state.deferred[0].irq_work_queued());
+    let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    assert!(defer_rcu_sheaf(&mut state, a, s1).unwrap());
+    assert!(state.deferred[0].irq_work_queued());
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (1, 1)
+    );
+    assert!(!state.deferred[0].irq_work_queued());
+    assert_eq!(state.rcu.pending_len(), 1);
+}
+
+/// The `rcu_sheaves` bound fails loud (the unbounded pin llist —
+/// the model's bound), and the defer arm carries NO preempt
+/// bracket (the leg runs under the local_trylock).
+#[test]
+fn sheaf_queue_overflow_fails_loud() {
+    let mut state = SlubState::new();
+    for i in 0..DEFER_QUEUE_CAP as u32 {
+        defer_rcu_sheaf(&mut state, 0, i).unwrap();
+    }
+    assert_eq!(
+        defer_rcu_sheaf(&mut state, 0, 999),
+        Err(SlabError::SheafDeferQueueOverflow)
+    );
+    assert_eq!(state.cpus[0].preempt_depth, 0);
+}
+
+/// The delivery's retention discipline (recorded model deviation —
+/// the pin's `call_rcu` is infallible): on an rcu-FIFO overflow the
+/// failed sheaf entry STAYS queued and the queued flag is RE-ARMED
+/// so the survivor can be delivered again.
+#[test]
+fn sheaves_leg_retention_on_rcu_overflow() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, _objs) = setup_with_objects(&mut state, &mut model, 911, 0);
+    let zonelist = [ZONE_DMA];
+    let s1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    defer_rcu_sheaf(&mut state, a, s1).unwrap();
+    for i in 0..slub::rcu::RCU_QUEUE_CAP as u64 {
+        state.rcu.call_rcu(RcuKind::Slab(0x1000 + i, 0)).unwrap();
+    }
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist),
+        Err(SlabError::RcuQueueOverflow)
+    );
+    assert_eq!(state.deferred[0].sheaf_pending_len(), 1);
+    assert!(state.deferred[0].irq_work_queued());
+}
+
+/// Drain-then-RE-QUEUE: the queued flag clears at the delivery and
+/// the next first add re-arms it (the `M J M` corpus leg).
+#[test]
+fn requeue_after_delivery() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 912, 2);
+    let zonelist = [ZONE_DMA];
+    state.sheaf_lock(a).unwrap();
+    kfree_nolock(&mut state, &mut model, &zonelist, a, objs[0]).unwrap();
+    state.sheaf_unlock(a).unwrap();
+    assert!(state.deferred[0].irq_work_queued());
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (1, 0)
+    );
+    assert!(!state.deferred[0].irq_work_queued());
+    state.sheaf_lock(a).unwrap();
+    kfree_nolock(&mut state, &mut model, &zonelist, a, objs[1]).unwrap();
+    state.sheaf_unlock(a).unwrap();
+    assert!(state.deferred[0].irq_work_queued());
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (1, 0)
+    );
+}
+
+/// `deferred_percpu_work` is a `DEFINE_PER_CPU` instance: the work
+/// joins and drains on the CURRENT cpu's slot only (the C
+/// harness's `deferred_percpu_work[h_cpu]` array).
+#[test]
+fn deferred_work_is_per_cpu() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let (a, _main, objs) = setup_with_objects(&mut state, &mut model, 913, 1);
+    let zonelist = [ZONE_DMA];
+    state.current_cpu = 1;
+    defer_free(&mut state, a, objs[0]).unwrap();
+    assert_eq!(state.deferred[1].pending_len(), 1);
+    assert_eq!(state.deferred[0].pending_len(), 0);
+    assert!(!state.deferred[0].irq_work_queued());
+    assert_eq!(
+        run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),
+        (1, 0)
+    );
+    assert_eq!(state.deferred[1].pending_len(), 0);
 }

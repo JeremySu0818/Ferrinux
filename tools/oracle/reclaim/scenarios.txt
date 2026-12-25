@@ -60,6 +60,61 @@
 # The live queue stays within the harness FIFO bound (32) — the corpus
 # discipline of the call_rcu comment (the model rejects a >32 inline
 # enqueue outside advance — loud on both sides; the pin is infallible).
+#
+# M-B.37 (the irq row) — the DEFER family (tag `defer`). Grammar
+# additions (tools/oracle/slub-init/scenarios.txt header is
+# authoritative): ops J (kfree_nolock), W (__kfree_rcu_sheaf
+# SLAB_FREE_NOLOCK; a decline is FATAL — the pin's fallback is the
+# dead batched-kvfree leg), Y (script the acting cpu's interrupt
+# state), M (the irq_work DELIVERY) + the D record (the acting
+# cpu's deferred_percpu_work: <objects> <pending> <rcu_sheaves>).
+# Cache dfr460 = C-created size 460 flags 0 (NOT a kmalloc bucket —
+# 460 aliases to nothing): 8 objects per order-0 slab, sheaf
+# capacity 28 (the witness probe + first run: the first rcu_free
+# detach lands at the 28th push), min_partial 3. The scenarios'
+# W-loops run 29 — the 29th push re-bootstraps a second rcu_free
+# sheaf (the alloc leg once more, with the queue/irq state still
+# held — an extra witness the 28-exact loop would miss).
+#   rd-nolock-fast — the uncontended J: free_to_pcs(allow_spin=
+#       false) takes every object; every J'd address is re-earned
+#       by the following A (the sheaf-push leg); D 0 0 0
+#       throughout (P1).
+#   rd-defer-drain — the P pre-hold declines both J frees: the
+#       queue grows D 1 1 0, D 2 1 0; the V/L/N lines stay UNMOVED
+#       until the M delivery (the drain-then-free split — M 2 0).
+#       AUDIT (docs/design/irq-recheck.md §4 P2, probe-confirmed):
+#       the trailing A 2 pops a FRESH third-slab pair (the
+#       replenishment does NOT re-serve the deferred objects), but
+#       the llist drain ORDER is still corpus-WITNESSED by the L
+#       line's freelist-head index on slab 3204: newest-first
+#       drain leaves the OLDEST deferral at the head — a FIFO
+#       drain mutant diverges exactly that line (P1 DETECTED,
+#       head 4 true vs 5 mutant). Unit-pinned additionally
+#       (defer_tests::
+#       objects_drain_order_is_llist_newest_first, the full
+#       two-link chain).
+#   rd-requeue — P, J, M, J, M: the queued flag clears at the
+#       delivery and the next first add re-arms it (P3's
+#       observable half; the was-empty-only QUEUE leg is unit-
+#       pinned — defer_tests, an always-queue mutant is corpus-
+#       EQUIVALENT here by the P3 audit note).
+#   rd-rcu-sheaf-callrcu — Y 1: the 29-object W-loop fills the
+#       rcu_free sheaf (the detach lands at the 28th push — the
+#       DIRECT call_rcu(rcu_free_sheaf) arm; the dpw is untouched
+#       in the whole loop — D 0 0 0 throughout — the detach is
+#       invisible in D for THIS arm and X dispatches exactly 1),
+#       and the 29th push re-bootstraps (a second alloc leg); the
+#       barn FULL put is the S-record witness.
+#   rd-rcu-sheaf-defer — the same loop with Y 0: the detached
+#       sheaf defers at the 28th push (D 0 1 1, the rcu queue
+#       EMPTY: the pair X → "X 0" orders it; the 29th push adds
+#       nothing to the dpw); M hands the queued sheaf over (M 0 1,
+#       D 0 0 0) and only then X → "X 1" (P4 + P5 — swapping the
+#       irqs fork's arms diverges the D line at the 28th W).
+#   rd-bootstrap-empty — a fresh cache (no spare, the barn's EMPTY
+#       list empty): the first W takes the
+#       alloc_empty_sheaf(__GFP_NOWARN) bootstrap leg (the sheaf
+#       memory's kmalloc slab moves the Q/N lines); X 0 control.
 
 S rc-advance-nobarn nobarn
 B 1000 0 0
@@ -3004,4 +3059,389 @@ D 2
 T 0
 X
 X
+X
+
+S rd-nolock-fast defer
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+C dfr460 460 0 0 0 0 0
+A dfr460 4
+J dfr460 2
+A dfr460 2
+J dfr460 4
+
+S rd-defer-drain defer
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+C dfr460 460 0 0 0 0 0
+A dfr460 8
+P dfr460 sheaf
+J dfr460 2
+U dfr460 sheaf
+M
+A dfr460 2
+
+S rd-requeue defer
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+C dfr460 460 0 0 0 0 0
+A dfr460 4
+P dfr460 sheaf
+J dfr460 1
+M
+J dfr460 1
+M
+U dfr460 sheaf
+
+S rd-rcu-sheaf-callrcu defer
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+C dfr460 460 0 0 0 0 0
+A dfr460 29
+Y 1
+W dfr460 29
+X
+X
+
+S rd-rcu-sheaf-defer defer
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+C dfr460 460 0 0 0 0 0
+A dfr460 29
+Y 0
+W dfr460 29
+X
+M
+X
+
+S rd-bootstrap-empty defer
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+C dfr460 460 0 0 0 0 0
+A dfr460 2
+W dfr460 1
 X

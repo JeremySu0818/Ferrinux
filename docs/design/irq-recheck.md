@@ -267,3 +267,98 @@ J/W/Y/M legs; defer_tests units for the new legs (was-empty-only
 queue, second-add false, the drain order, the Ok(false) decline);
 the six scenarios; FIRST-RUN vs P1-P8; probes; three runner gates;
 debug==release==C; registry irq row de-stale.
+
+## 7. Results (Commit A `bd0047d`, Commit B this commit)
+
+### Geometry witness (settled the §3 draft counts)
+
+`dfr460` (C-created, size 460 flags 0): NOT a kmalloc bucket —
+460 aliases to nothing (a size-512 probe silently landed on
+kmalloc-512 and died at the FATAL "cache not found" gate — the
+corpus cache MUST avoid the bucket table). 8 objects per order-0
+slab, `min_partial` 3, **`sheaf_capacity` 28**: the first
+`__kfree_rcu_sheaf` detach lands at the 28th push (witness run +
+first run agree). The W-loops run 29 — the 29th push
+re-bootstraps a second `rcu_free` sheaf (a second
+`alloc_empty_sheaf` leg with the queue/irq state still held —
+the Q/N witnesses of that re-alloc are the extra discrimination
+the 28-exact loop would not reach).
+
+### Predictions (all recorded before the first run)
+
+- P1 VERIFIED first run: `rd-nolock-fast`, every J lands via
+  `free_to_pcs(false)`, `D 0 0 0` through the scenario.
+- P2 CORRECTED from observation (the pre-recorded claim was
+  half wrong): the trailing `A 2` pops a FRESH third-slab pair —
+  the replenishment does NOT re-serve the deferred objects — so
+  the O address lines do NOT discriminate the drain order. The
+  witness is instead the `L 3204 … dfr460 <head>` line's
+  freelist-HEAD index (newest-first drain leaves the OLDEST
+  deferral at the head). Probe P1 (FIFO-drain mutant) DETECTED
+  on exactly that line (`head 4` true vs `5` mutant), reverted
+  byte-identical. The unit
+  `objects_drain_order_is_llist_newest_first` pins the full
+  two-link chain additionally.
+  AUDIT FINDING (fixed in this commit's `defer.rs`): the
+  pre-existing Rust `del_all` drained FIFO (oldest-first) — a
+  real drift from the pin's llist head order, never corpus-hit
+  before this unit. Production fixed to newest-first
+  (`out[n - len - 1]`); both sides' first runs agreed only
+  AFTER the fix reached the mirror and the C extraction (frozen
+  verbatim, correct) was re-read.
+- P3 audit CONFIRMED: probe P3 (always-queue mutant on both
+  queue legs) VACUOUS exactly as pre-predicted — the pending
+  flag is already set; the was-empty-only QUEUE leg stays
+  UNIT-pinned (`defer_free`/`defer_rcu_sheaf` return
+  `Ok(false)` on the second add).
+- P4 VERIFIED and probe-DETECTED: probe P2 (swap the
+  `!allow_spin && irqs_disabled()` fork arms) DETECTED on 8
+  lines (D/Y/X/M/S divergence across BOTH rcu-sheaf scenarios),
+  reverted byte-identical.
+- P5 VERIFIED first run: `X 0` before `M`, `X 1` after in
+  `rd-rcu-sheaf-defer`; `X 1`/`X 0` in the callrcu scenario.
+- P6 VERIFIED first run: `rd-bootstrap-empty` Q moves
+  (`Q 21 34 0` vs the `24 31 0` control geometry — the sheaf's
+  kmalloc slab appears), `X 0` (the capacity-1 sheaf not yet
+  full).
+- P7 VERIFIED: conservation passes in every scenario run
+  (the deferred objects keep their in-use bits until delivery).
+- P8 VERIFIED: FIRST-RUN Rust-vs-C diff ZERO lines over all 15
+  reclaim scenarios (8063 lines); the prior 9-scenario prefix
+  byte-preserved (7178); slub-init 2583 byte-identical; the
+  existing corpora unaffected by the harness growth.
+
+Probes P1/P2 DETECTED, P3 VACUOUS-as-predicted; all reverted
+byte-identical (`md5sum -c` on the backup copies).
+
+### The `__kmalloc_nolock_noprof` fold (C harness)
+
+The dead FATAL stub is REPLACED by a modeled body (oracle_main.c,
+after the gfp-bits block, forward-declaring the generated
+`__do_kmalloc_node`): `gfp |= NOWARN|NOMEMALLOC` (INERT in the
+harness buddy — no reclaim-reserve distinction, seeded-domain
+outcome equality), `can_spin_trylock` TRUE, the
+`__CMPXCHG_DOUBLE` gate PASSES on the modeled x86-64, the
+larger-bucket RETRY arm single-threaded DEAD, the alloc sequence
+IS the frozen `__do_kmalloc_node` chain with the NOLOCK flags
+riding `ac->alloc_flags` — each leg cited at the site. This made
+the `rd-bootstrap-empty` + re-bootstrap legs live on BOTH sides
+with zero diff; the rust side takes the same chain through
+`to_alloc_flags`/`alloc_empty_sheaf`.
+
+### Retention deviation (documented model discipline)
+
+On a sheaves-leg `call_rcu` Err (queue overflow) the entry stays
+QUEUED and `irq_work_pending` is RE-ARMED — the pin's
+`call_rcu` is infallible there, so the deviation follows the
+M-B.33/34 retention precedent (never lose ownership); pinned by
+`retention_on_rcu_queue_overflow` + `requeue_after_delivery`.
+
+### Added to §5 (out of slice)
+
+- The REAL `irq_work` raise/delivery machinery (`irq_work_queue`
+  → llist + raise, the IRQ-exit hook, `irq_work_sync`): the
+  corpus SCRIPTS delivery with `M` (pending-gated — an
+  unqueued `M` runs nothing, pinned by the `rd-*` D columns).
+  The irq_work subsystem port is its own future row (tracked in
+  docs/inventory/08-functional-obligations.md).

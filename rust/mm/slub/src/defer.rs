@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! IRQ/NOLOCK deferral (mm/slub.c:6557-6587, 6509-6555,
-//! 6903-6960): `defer_free` + `deferred_percpu_work_fn` +
-//! `kfree_nolock`.
+//! 6193-6317, 6903-6960): `defer_free` + `deferred_percpu_work_fn` +
+//! `kfree_nolock` (+ the `rcu_sheaves` producer leg of
+//! `__kfree_rcu_sheaf`, whose family lands in [`crate::free`]).
 //!
 //! Upstream, `kfree_nolock` may run from IRQ/NMI context, where
 //! `__slab_free` may take sleeping locks. It therefore tries the
@@ -13,35 +14,65 @@
 //! list at IRQ exit, clears each freepointer, and calls
 //! `__slab_free` for each object.
 //!
-//! This module models the BSP `deferred_percpu_work` as a
-//! bounded stack: `llist_add` prepends, so draining pops the
-//! most recently deferred object first. The queue holds
-//! `(cache_id, object)` pairs; the freepointer link is
-//! materialized on drain (cleared to NULL before `__slab_free`,
-//! as upstream does), rather than written at defer time.
-//! `objects_by_rcu` / `kvfree_call_rcu` and the `rcu_sheaves`
-//! drain are out of scope: RCU sheaves already defer through
-//! [`crate::rcu`]. Overflow fails loud instead of dropping an
-//! object silently.
+//! `__kfree_rcu_sheaf` (slub.c:6287-6301) feeds the SAME work from
+//! a second queue: with `!allow_spin && irqs_disabled()`, a detached
+//! FULL rcu_free sheaf goes onto `dpw->rcu_sheaves` (linking
+//! `sheaf->llnode`) instead of the direct
+//! `call_rcu(&sheaf->rcu_head, rcu_free_sheaf)`; the drain leg
+//! (6550-6552) enqueues each sheaf into the RCU callback queue
+//! exactly as the direct arm does. All THREE queues share the ONE
+//! `irq_work`: `llist_add` queues it on its queue's WAS-EMPTY
+//! return only — the model's `irq_work_pending` is the single pin
+//! flag.
+//!
+//! `deferred_percpu_work` is a `DEFINE_PER_CPU` instance
+//! (slub.c:4123-4127): the model keeps one [`DeferredWork`] per
+//! [`NR_POSSIBLE_CPUS`] slot, indexed by the current cpu (the
+//! `this_cpu_ptr` resolution). The delivery
+//! ([`run_deferred_work`]) models the scripted IRQ exit: it runs
+//! only when the work is pending, clears the flag BEFORE the body
+//! (the irq-work machinery pre-clears the queued state — the C
+//! harness's `M` handler the same), drains `objects` then
+//! `rcu_sheaves` (the pin's order), each queue in llist order
+//! (most-recent-first — `llist_add` prepends, so the drain runs the
+//! newest deferral FIRST). The queue holds `(cache_id, object)`
+//! pairs / `(cache_id, sheaf_id)` pairs; the freepointer link is
+//! materialized on drain (cleared to NULL before `__slab_free`, as
+//! upstream does) and the sheaf `llnode` link is modeled by the
+//! queue slot itself (the pool-id identity, §3.13 point 8).
+//! `objects_by_rcu` / `kvfree_call_rcu` remains out of slice: its
+//! only producer `defer_kfree_rcu` feeds the BATCHED kvfree_rcu
+//! subsystem (docs/design/irq-recheck.md §5;
+//! docs/inventory/08-functional-obligations.md). Overflow fails
+//! loud instead of dropping work silently.
 
 use buddy::BuddyObjModel;
 
 use crate::free::{can_free_to_pcs, free_to_pcs};
+use crate::rcu::RcuKind;
 use crate::sheaf::{__slab_free, cache_snapshot, virt_to_slab, DetachedFreelist, SlubState};
 use crate::slab::{object_index, SlabError};
 
-/// The `deferred_percpu_work.objects` bound (the upstream llist
-/// is unbounded; the model fails loud past this).
+/// The `deferred_percpu_work` queue bounds (the upstream lllists
+/// are unbounded; the model fails loud past this). The objects and
+/// rcu_sheaves queues share the bound value, not the storage.
 pub const DEFER_QUEUE_CAP: usize = 64;
 
-/// The BSP `deferred_percpu_work` (slub.c:4113-4120).
-#[derive(Debug)]
+/// The BSP-model `deferred_percpu_work` (slub.c:4113-4127) for ONE
+/// cpu — `SlubState::deferred` carries one per possible cpu.
+#[derive(Clone, Copy, Debug)]
 pub struct DeferredWork {
-    /// The pending objects, most recently deferred at the end
+    /// `dpw->objects` pending, most recently deferred at the end
     /// (drain pops from the end: `llist_add` prepend order).
     queue: [Option<(u32, u64)>; DEFER_QUEUE_CAP],
     len: usize,
-    /// `irq_work` queued (the first `llist_add` only).
+    /// `dpw->rcu_sheaves` pending as `(cache_id, sheaf_id)`, most
+    /// recently deferred at the end (the same prepend order).
+    sheaves: [Option<(u32, u32)>; DEFER_QUEUE_CAP],
+    slen: usize,
+    /// The ONE `irq_work` of this instance — queued by the FIRST
+    /// `llist_add` of ANY queue (shared flag, slub.c:6536/6580/
+    /// 6296).
     irq_work_pending: bool,
 }
 
@@ -50,6 +81,8 @@ impl DeferredWork {
         Self {
             queue: [None; DEFER_QUEUE_CAP],
             len: 0,
+            sheaves: [None; DEFER_QUEUE_CAP],
+            slen: 0,
             irq_work_pending: false,
         }
     }
@@ -57,6 +90,12 @@ impl DeferredWork {
     /// The number of objects awaiting `deferred_percpu_work_fn`.
     pub fn pending_len(&self) -> usize {
         self.len
+    }
+
+    /// The number of sheaves awaiting the `rcu_sheaves` drain leg
+    /// (slub.c:6550-6552).
+    pub fn sheaf_pending_len(&self) -> usize {
+        self.slen
     }
 
     /// Whether the `irq_work` is queued (a drain is owed).
@@ -81,18 +120,67 @@ impl DeferredWork {
         Ok(was_empty)
     }
 
+    /// `llist_add(&rcu_sheaf->llnode, &dpw->rcu_sheaves)`
+    /// (slub.c:6296): prepend the sheaf; returns true iff the list
+    /// was empty, which is the `irq_work_queue` condition. Fail-loud
+    /// on overflow.
+    pub fn llist_add_sheaf(&mut self, cache_id: u32, sheaf_id: u32) -> Result<bool, SlabError> {
+        if self.slen >= DEFER_QUEUE_CAP {
+            return Err(SlabError::SheafDeferQueueOverflow);
+        }
+        let was_empty = self.slen == 0;
+        self.sheaves[self.slen] = Some((cache_id, sheaf_id));
+        self.slen += 1;
+        if was_empty {
+            self.irq_work_pending = true;
+        }
+        Ok(was_empty)
+    }
+
     /// `llist_del_all(&dpw->objects)` (slub.c:6524): detach the
-    /// whole list (most-recent-first, the llist head order) and
-    /// clear the queued flag.
+    /// whole list in the PIN'S HANDOFF ORDER — the llist head
+    /// (`llist_add` prepends, so the head is the MOST RECENT
+    /// deferral) comes out FIRST: `out[0]` is the newest,
+    /// `out[n-1]` the oldest.
+    /// The `irq_work` flag is NOT touched here — the DELIVERY (the
+    /// irq-work machinery) clears the queued state BEFORE the body
+    /// runs (see [`run_deferred_work`]).
     fn del_all(&mut self) -> ([Option<(u32, u64)>; DEFER_QUEUE_CAP], usize) {
         let n = self.len;
         let mut out = [None; DEFER_QUEUE_CAP];
         while self.len > 0 {
             self.len -= 1;
-            out[self.len] = self.queue[self.len].take();
+            out[n - self.len - 1] = self.queue[self.len].take();
         }
-        self.irq_work_pending = false;
         (out, n)
+    }
+
+    /// Take-and-clear the queued flag (the delivery gate — the
+    /// harness `M` handler's `if (work->pending) { work->pending =
+    /// false; fn(work); }` shape).
+    fn take_pending(&mut self) -> bool {
+        let p = self.irq_work_pending;
+        self.irq_work_pending = false;
+        p
+    }
+
+    /// Peek the most recently deferred sheaf (the `llist_del_all`
+    /// head order: the drain is most-recent-first).
+    fn last_sheaf(&self) -> Option<(u32, u32)> {
+        if self.slen == 0 {
+            None
+        } else {
+            self.sheaves[self.slen - 1]
+        }
+    }
+
+    /// Detach the most recently deferred sheaf (paired with
+    /// [`last_sheaf`](Self::last_sheaf): the entry is removed only
+    /// AFTER its `call_rcu` succeeds — the model's ownership
+    /// discipline, [`crate::rcu`]'s retention convention).
+    fn pop_sheaf(&mut self) {
+        self.slen -= 1;
+        self.sheaves[self.slen] = None;
     }
 }
 
@@ -111,21 +199,56 @@ pub fn defer_free(state: &mut SlubState, cache_id: u32, object: u64) -> Result<b
     // `guard(preempt)()`: preemption disabled across the llist_add.
     let cpu = state.current_cpu;
     state.cpus[cpu].preempt_depth = state.cpus[cpu].preempt_depth.saturating_add(1);
-    let queued = state.deferred.llist_add(cache_id, object);
+    let queued = state.deferred[cpu].llist_add(cache_id, object);
     state.cpus[cpu].preempt_depth = state.cpus[cpu].preempt_depth.saturating_sub(1);
     queued
 }
 
-/// `deferred_percpu_work_fn(work)` (slub.c:6509-6555) for the
-/// `objects` list: drain the deferred objects (most recent
-/// first), clear each freepointer, and `__slab_free` each as a
-/// single-object chain. Returns the number drained.
+/// The `__kfree_rcu_sheaf` defer arm (slub.c:6294-6298):
+/// `if (llist_add(&rcu_sheaf->llnode, &dpw->rcu_sheaves))
+/// irq_work_queue(&dpw->work)`. NO `guard(preempt)` bracket (the
+/// leg runs under the `local_trylock` — unlike `defer_free`, the
+/// pin adds without an extra preemption disable). Returns whether
+/// the irq_work was queued.
+pub fn defer_rcu_sheaf(
+    state: &mut SlubState,
+    cache_id: u32,
+    sheaf_id: u32,
+) -> Result<bool, SlabError> {
+    let cpu = state.current_cpu;
+    state.deferred[cpu].llist_add_sheaf(cache_id, sheaf_id)
+}
+
+/// `deferred_percpu_work_fn(work)` (slub.c:6509-6555) as the
+/// scripted IRQ-exit DELIVERY: when the work is queued (the pin's
+/// `irq_work` invariant — the fn runs from the work, which only
+/// exists after an `llist_add`-was-empty), clear the queued flag
+/// (the irq-work machinery's pre-clear, the harness `M` handler)
+/// and run the body: drain `objects` (most recent first) — clear
+/// each freepointer and `__slab_free` each as a single-object
+/// chain — then drain `rcu_sheaves` (most recent first), each
+/// enqueued as [`RcuKind::Sheaf`] (the pin's
+/// `call_rcu(&sheaf->rcu_head, rcu_free_sheaf)` — the
+/// `rcu_free_sheaf` BARN callback, distinct from `flush_rcu_free`'s
+/// `SheafNoBarn`, slub.c:4149). The `objs_by_rcu` loop is the
+/// dead leg (module header). Returns the per-queue drained counts.
+///
+/// Model discipline (recorded): on a `call_rcu` overflow the
+/// failed sheaf entry and the unrun remainder STAY queued (the
+/// [`crate::rcu`] retention convention — the pin's `call_rcu` is
+/// infallible) and the queued flag is RE-ARMED (the model's
+/// deviation: the pin cannot fail, so no pin state re-queues —
+/// without the re-arm the surviving entries would never deliver).
 pub fn run_deferred_work(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
-) -> Result<usize, SlabError> {
-    let (drained, n) = state.deferred.del_all();
+) -> Result<(usize, usize), SlabError> {
+    let cpu = state.current_cpu;
+    if !state.deferred[cpu].take_pending() {
+        return Ok((0, 0));
+    }
+    let (drained, n) = state.deferred[cpu].del_all();
     let _ = zonelist;
     let mut count = 0usize;
     for entry in drained.iter().take(n).flatten() {
@@ -151,7 +274,17 @@ pub fn run_deferred_work(
         )?;
         count += 1;
     }
-    Ok(count)
+    // The `rcu_sheaves` leg (slub.c:6550-6552): newest first.
+    let mut sheaf_count = 0usize;
+    while let Some((cache_id, sheaf_id)) = state.deferred[cpu].last_sheaf() {
+        if let Err(e) = state.rcu.call_rcu(RcuKind::Sheaf(sheaf_id, cache_id)) {
+            state.deferred[cpu].irq_work_pending = true;
+            return Err(e);
+        }
+        state.deferred[cpu].pop_sheaf();
+        sheaf_count += 1;
+    }
+    Ok((count, sheaf_count))
 }
 
 /// `kfree_nolock(object)` (slub.c:6903-6960): the NMI/IRQ-safe
