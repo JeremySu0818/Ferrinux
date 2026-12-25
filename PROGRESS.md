@@ -11,37 +11,39 @@ See docs/engineering/context.md for the workspace log and review gates.
 Range audits now use tools/tests/audit.py and the whole review scope in
 docs/engineering/ferrinux-impl/references/scope.md.
 
-**Active ID `irq`** (M-B.37 — the irq row recheck) **CLOSED this
-commit**: acceptance at docs/evidence/irq/README.md, verify PASSED at
-`58a04f2` with tools/oracle/reclaim/run.sh (15 scenarios incl. the
-six M-B.37 `defer` legs; observations byte-equal C-vs-mirror; exit
-0). The M-B.30..M-B.37 narrative moved verbatim to
-docs/evidence/unit-history/mb30-37-20261225.md (bounded resume).
-Digest: Commit A `bd0047d` froze the deferred_percpu_work family
-(rcu_free_sheaf, __kfree_rcu_sheaf, defer_free,
-deferred_percpu_work_fn, kfree_nolock + llist/irq_work/dpw env +
-ops J/W/Y/M + the D record); Commit B `871547c` landed the Rust
-mirror (per-cpu dpw arrays, the rcu_sheaves queue with the SHARED
-pending flag, gated delivery with clear-before-body, the
-`!allow_spin && irqs_disabled()` fork, retention + pending RE-ARM,
-the documented `__kmalloc_nolock_noprof` fold) and the six defer
-scenarios (reclaim 7178→8063, FIRST-9 prefix byte-preserved);
-FIRST-RUN Rust-vs-C diff ZERO; probes drain-FIFO DETECTED,
-irqs-fork-swap DETECTED, always-queue VACUOUS-as-predicted;
-AUDIT FINDING fixed: the pre-existing `del_all` FIFO drain vs the
-pin's llist newest-first (docs/design/irq-recheck.md §7); out of
-slice recorded at obligations/2089 (batched kvfree_call_rcu, real
-irq_work machinery).
+**Active ID `flush`** (M-B.38 — the flush row recheck) STARTED:
+contract + scope + predictions P1-P7 in docs/design/flush-recheck.md
+— the pin's `pcs_flush_all` (spare→rcu_free→main order beyond the
+lock), `flush_all_cpus_locked` (the `has_pcs_used`-gated online-cpu
+workqueue drain), `__kmem_cache_shrink` = flush-all THEN do_shrink
+(the register's order claim; the Rust `kmem_cache_shrink` uses a
+BSP `pcs_flush_all` stand-in today — the drift this row retires),
+`__kmem_cache_do_shrink` (barn_shrink + discard + the
+MOST-FILLED-FIRST promote splice), the dead-cpu `__pcs_flush_all_cpu`
+leg, and the `flush_all_rcu_sheaves` family with its
+`deferred_work_barrier` preamble (the fresh handoff from the CLOSED
+irq row: the dpw delivery per cpu). Corpus home: the reclaim superset
+grammar (`T <cpu>` + `D <cpu>` machinery exists); C oracle grows
+ZERO-shrink → the frozen shrink/flush family (Commit A), then the
+Rust mirror (Commit B).
 
-Next action: re-anchor to the `flush` row (M-B.38 — its inputs
-workers, offline, discard, irq are now ALL closed; the
-`deferred_work_barrier`/`irq_work_sync` handoff, slub.c:4182-4189,
-is the fresh input from this row; `pcs_flush_all` at
-rust/mm/slub/src/flush.rs:46 is the live consumer). `large`
-(backing+discard) is the other fully unblocked recheck.
+Closed just before: **`irq` CLOSED** (M-B.37) — acceptance at
+docs/evidence/irq/README.md, verify PASSED at `58a04f2` with
+tools/oracle/reclaim/run.sh (six defer legs; byte-equal
+observations). Digest: Commit A `bd0047d` froze the
+deferred_percpu_work family; Commit B `871547c` landed the Rust
+mirror (per-cpu dpw arrays, the rcu_sheaves queue + SHARED pending,
+gated delivery, the irqs fork, retention RE-ARM, the
+`__kmalloc_nolock_noprof` fold) + six defer scenarios
+(reclaim 7178→8063); FIRST-RUN diff ZERO; probes drain-FIFO and
+irqs-fork-swap DETECTED, always-queue VACUOUS-as-predicted; AUDIT
+FIX: `del_all` FIFO→pin's llist newest-first
+(docs/design/irq-recheck.md §7); out-of-slice at obligations/2089.
+The M-B.30..M-B.37 narrative lives at
+docs/evidence/unit-history/mb30-37-20261225.md (bounded resume).
 
 ```sh
-python3 tools/tests/context.py irq mm/slub.c:6509-6555 rust/mm/slub/src/defer.rs:242-296 rust/mm/slub/tests/defer_tests.rs:472-513
+python3 tools/tests/context.py flush mm/slub.c:8529-8547 rust/mm/slub/src/shrink.rs:267-283 rust/mm/slub/tests/flush_tests.rs:400-431
 ```
 
 The grace/reclaim/discard/task cycle and the irq row are CLOSED
